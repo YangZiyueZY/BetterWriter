@@ -1,0 +1,95 @@
+/* 纸墨基础组件动效：仅使用语义令牌；减少动效时全部关闭。
+ * 原则：交互元素使用 CSS transition（可随时打断、从当前值平滑反向）；
+ * 入场用 @starting-style；Radix 卸载前等待一个无视觉影响的 dismiss 动画。 */
+
+@keyframes bw-ui-dismiss { from { outline-width: 0px; } to { outline-width: 1px; } }
+@keyframes bw-ui-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes bw-ui-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+.bw-ui-fade-in { animation: bw-ui-fade-in var(--dur-fast) var(--ease-out) both; }
+
+/* 遮罩 / 弹窗 / 菜单：transition 可打断；@starting-style 负责入场起点 */
+.bw-ui-overlay {
+  opacity: 1;
+  transition: opacity var(--dur-base) var(--ease-out);
+}
+@starting-style {
+  .bw-ui-overlay[data-state="open"] { opacity: 0; }
+}
+.bw-ui-overlay[data-state="closed"] {
+  opacity: 0;
+  transition-duration: var(--dur-fast);
+  animation: bw-ui-dismiss var(--dur-fast) var(--ease) both;
+}
+
+.bw-ui-dialog {
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    translate var(--dur-base) var(--ease-out);
+}
+@starting-style {
+  .bw-ui-dialog[data-state="open"] { opacity: 0; translate: 0 6px; }
+}
+.bw-ui-dialog[data-state="closed"] {
+  opacity: 0;
+  translate: 0 6px;
+  transition-duration: var(--dur-fast);
+  animation: bw-ui-dismiss var(--dur-fast) var(--ease) both;
+}
+
+.bw-ui-menu {
+  opacity: 1;
+  translate: 0 0;
+  transform-origin: var(--radix-dropdown-menu-content-transform-origin, var(--radix-popper-transform-origin, center));
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    translate var(--dur-fast) var(--ease-out);
+}
+@starting-style {
+  .bw-ui-menu[data-state="open"] { opacity: 0; translate: 0 4px; }
+}
+.bw-ui-menu[data-state="closed"] {
+  opacity: 0;
+  translate: 0 4px;
+  animation: bw-ui-dismiss var(--dur-fast) var(--ease) both;
+}
+
+.bw-ui-toast {
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity var(--dur-base) var(--ease-out),
+    translate var(--dur-base) var(--ease-out);
+}
+@starting-style {
+  .bw-ui-toast[data-state="open"] { opacity: 0; translate: 0 8px; }
+}
+.bw-ui-toast[data-state="leaving"] {
+  opacity: 0;
+  translate: 0 8px;
+  transition-duration: var(--dur-fast);
+}
+
+.bw-ui-skeleton {
+  background-color: var(--paper-surface-2);
+  background-image: linear-gradient(90deg, var(--paper-surface-2) 0%, var(--paper-line) 50%, var(--paper-surface-2) 100%);
+  background-size: 200% 100%;
+  animation: bw-ui-shimmer 1.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bw-ui-overlay, .bw-ui-dialog, .bw-ui-menu, .bw-ui-toast, .bw-ui-skeleton, .bw-ui-fade-in {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+  .bw-ui-skeleton { background-image: none; }
+}
+
+body.reduce-motion .bw-ui-overlay, body.reduce-motion .bw-ui-dialog, body.reduce-motion .bw-ui-menu, body.reduce-motion .bw-ui-toast, body.reduce-motion .bw-ui-skeleton, body.reduce-motion .bw-ui-fade-in,
+html[data-reduce-motion="true"] .bw-ui-overlay, html[data-reduce-motion="true"] .bw-ui-dialog, html[data-reduce-motion="true"] .bw-ui-menu, html[data-reduce-motion="true"] .bw-ui-toast, html[data-reduce-motion="true"] .bw-ui-skeleton, html[data-reduce-motion="true"] .bw-ui-fade-in {
+  animation: none !important;
+  transition-duration: 0.01ms !important;
+}
+body.reduce-motion .bw-ui-skeleton, html[data-reduce-motion="true"] .bw-ui-skeleton { background-image: none; }

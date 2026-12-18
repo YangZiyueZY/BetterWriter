@@ -7,7 +7,7 @@
     "lib": "lib"
   },
   "scripts": {
-    "test": "ts-node src/tests/security.ts && ts-node src/tests/nameUniqueness.ts && ts-node src/tests/adminSecurity.ts && ts-node src/tests/loginBan.ts && ts-node src/tests/deviceAuth.ts && ts-node src/tests/deviceConcurrency.ts",
+    "test": "tsc && node dist/tests/security.js && node dist/tests/nameUniqueness.js && node dist/tests/adminSecurity.js && node dist/tests/p0Security.js && node dist/tests/loginBan.js && node dist/tests/deviceAuth.js && node dist/tests/deviceConcurrency.js && node dist/tests/p1Security.js && node dist/tests/p1Sync.js && node dist/tests/p2Security.js && node dist/tests/p2Sync.js",
     "dev": "ts-node src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js"
@@ -18,6 +18,7 @@
   "type": "commonjs",
   "dependencies": {
     "@aws-sdk/client-s3": "^3.988.0",
+    "@smithy/node-http-handler": "^4.4.10",
     "bcryptjs": "^3.0.3",
     "chokidar": "^4.0.3",
     "cors": "^2.8.6",

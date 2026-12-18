@@ -1,17 +1,65 @@
+@import './styles/tokens.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
-  font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
+  font-family: var(--font-ui);
+}
+
+html {
+  background-color: var(--paper-bg);
+  color: var(--paper-ink);
 }
 
 body {
   margin: 0;
   min-height: 100vh;
+  background-color: var(--paper-bg);
+  color: var(--paper-ink);
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* Custom Scrollbar for Webkit (Chrome, Safari, Edge) */
+/* 移动端浏览器工具栏会动态改变视口高度：优先使用 dvh，旧浏览器回退 vh */
+.app-shell {
+  height: 100vh;
+  height: 100dvh;
+}
+
+::selection {
+  background-color: var(--paper-selection);
+  color: var(--paper-ink);
+}
+
+/* 纸墨风格：全局键盘焦点 = 2px 间隔 + 2px 朱砂 */
+:focus-visible {
+  outline: var(--focus-ring-width) solid var(--paper-accent);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* 主题切换时只给少量顶层表面做颜色过渡，避免在长文档上对全部节点做 style recalc */
+html.bw-theme-transition body,
+html.bw-theme-transition .app-shell,
+html.bw-theme-transition aside,
+html.bw-theme-transition main,
+html.bw-theme-transition [role="dialog"],
+html.bw-theme-transition .bw-ui-toast {
+  transition-property: background-color, border-color, color !important;
+  transition-duration: var(--dur-slow) !important;
+  transition-timing-function: var(--ease) !important;
+  transition-delay: 0s !important;
+}
+
+/* 可选纸纹（仅登录页品牌区等装饰性区域使用） */
+.paper-texture {
+  background-image: radial-gradient(var(--paper-line) 0.7px, transparent 0.7px);
+  background-size: 4px 4px;
+}
+
+/* 细滚动条：使用控件边框色（主题令牌驱动） */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -22,45 +70,58 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background-color: #cbd5e1; /* slate-300 */
+  background-color: var(--paper-line-control);
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: #94a3b8; /* slate-400 */
+  background-color: var(--paper-ink-2);
 }
 
-/* Dark mode scrollbar */
-.dark ::-webkit-scrollbar-thumb {
-  background-color: #334155; /* slate-700 */
-}
-
-.dark ::-webkit-scrollbar-thumb:hover {
-  background-color: #475569; /* slate-600 */
-}
-
-/* Firefox */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #cbd5e1 transparent;
-}
-
-.dark * {
-  scrollbar-color: #334155 transparent;
+  scrollbar-color: var(--paper-line-control) transparent;
 }
 
 @keyframes bw-loading-bar {
   0% {
-    transform: translateX(-60%);
+    translate: -60% 0;
   }
   50% {
-    transform: translateX(0%);
+    translate: 0 0;
   }
   100% {
-    transform: translateX(60%);
+    translate: 60% 0;
   }
 }
 
 .bw-loading-bar {
-  animation: bw-loading-bar 1.2s ease-in-out infinite;
+  animation: bw-loading-bar 1.4s cubic-bezier(.45, 0, .55, 1) infinite;
+  will-change: translate;
+}
+
+/* 减少动效：系统 prefers-reduced-motion 与设置页「减少动效」（body.reduce-motion / html[data-reduce-motion]） */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+body.reduce-motion *,
+body.reduce-motion *::before,
+body.reduce-motion *::after,
+html[data-reduce-motion="true"] *,
+html[data-reduce-motion="true"] *::before,
+html[data-reduce-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
 }

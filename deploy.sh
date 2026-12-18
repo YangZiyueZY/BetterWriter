@@ -19,7 +19,7 @@ Usage:
 
 Options:
   --no-start       Finish setup but do not start server
-  --skip-install   Skip npm install steps
+  --skip-install   Skip npm ci steps
   --skip-build     Skip build step (npm run build:all)
 EOF
       exit 0
@@ -38,8 +38,23 @@ SERVER_ENV="$ROOT_DIR/server/.env"
 echo "BetterWriter one-click deploy (Linux)"
 echo "Path: $ROOT_DIR"
 
-command -v node >/dev/null 2>&1 || { echo "Node.js not found. Please install Node.js 18+." >&2; exit 1; }
-command -v npm >/dev/null 2>&1 || { echo "npm not found. Please install Node.js 18+ (includes npm)." >&2; exit 1; }
+check_node_version() {
+  command -v node >/dev/null 2>&1 || { echo "Node.js not found. Please install Node.js 20.19+ (or 22.12+, recommended 22 LTS)." >&2; exit 1; }
+  command -v npm >/dev/null 2>&1 || { echo "npm not found. Please install Node.js 20.19+ (or 22.12+, includes npm)." >&2; exit 1; }
+  local node_version
+  node_version="$(node -p "process.versions.node" 2>/dev/null || true)"
+  if [[ -z "$node_version" ]]; then
+    echo "Unable to determine Node.js version." >&2
+    exit 1
+  fi
+  if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); const ok = (major === 20 && minor >= 19) || (major === 22 && minor >= 12) || major > 22; process.exit(ok ? 0 : 1);'; then
+    echo "Unsupported Node.js v${node_version}. Required: ^20.19.0 || >=22.12.0 (see .nvmrc)." >&2
+    exit 1
+  fi
+  echo "Node.js v${node_version}"
+}
+
+check_node_version
 
 ensure_env_kv() {
   local file="$1"
@@ -83,10 +98,10 @@ echo "server/.env ready (JWT_SECRET / STORAGE_SECRET)."
 
 if [[ "$SKIP_INSTALL" -eq 0 ]]; then
   echo "Installing frontend dependencies..."
-  (cd "$ROOT_DIR" && npm install)
+  (cd "$ROOT_DIR" && npm ci)
 
   echo "Installing backend dependencies..."
-  (cd "$ROOT_DIR/server" && npm install)
+  (cd "$ROOT_DIR/server" && npm ci)
 fi
 
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
@@ -109,6 +124,7 @@ else
 fi
 
 echo "If LAN devices cannot access, allow inbound TCP 3001 in your firewall (ufw/firewalld/iptables)."
+echo "Windows users: deploy.ps1 only opens the firewall for the Private profile by default (use -FirewallProfile public if needed)."
 
 if [[ "$NO_START" -eq 1 ]]; then
   echo "Done (server not started due to --no-start)."

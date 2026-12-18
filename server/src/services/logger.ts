@@ -1,5 +1,9 @@
 import fs from 'fs';
 import path from 'path';
+import { getLogsDir as resolveLogsDir } from '../lib/paths';
+import { redactSecrets, sanitizeMeta } from '../lib/redact';
+
+export const getLogsDir = resolveLogsDir;
 
 export type LogLevel = 'error' | 'warn' | 'info' | 'debug';
 
@@ -11,7 +15,6 @@ type LogEntry = {
   meta?: any;
 };
 
-const logsDir = path.join(__dirname, '..', '..', 'logs');
 let writeQueue: Promise<void> = Promise.resolve();
 
 const dayKey = (ts: number): string => {
@@ -22,10 +25,10 @@ const dayKey = (ts: number): string => {
   return `${yyyy}-${mm}-${dd}`;
 };
 
-const logFilePath = (ts: number): string => path.join(logsDir, `app-${dayKey(ts)}.log`);
+const logFilePath = (ts: number): string => path.join(getLogsDir(), `app-${dayKey(ts)}.log`);
 
 const ensureLogsDir = async (): Promise<void> => {
-  await fs.promises.mkdir(logsDir, { recursive: true });
+  await fs.promises.mkdir(getLogsDir(), { recursive: true });
 };
 
 const appendLine = async (line: string, ts: number): Promise<void> => {
@@ -35,22 +38,26 @@ const appendLine = async (line: string, ts: number): Promise<void> => {
 
 export const log = (level: LogLevel, module: string, msg: string, meta?: any) => {
   const ts = Date.now();
-  const entry: LogEntry = { ts, level, module, msg };
-  if (meta !== undefined) entry.meta = meta;
+  const entry: LogEntry = { ts, level, module, msg: redactSecrets(String(msg ?? '')) };
+  if (meta !== undefined) entry.meta = sanitizeMeta(meta);
   const line = `${JSON.stringify(entry)}\n`;
   writeQueue = writeQueue.then(() => appendLine(line, ts)).catch(() => undefined);
 };
 
+export const flushLogs = async (): Promise<void> => {
+  await writeQueue;
+};
+
 export const initLogRetention = async (keepDays: number): Promise<void> => {
   await ensureLogsDir();
-  const files = await fs.promises.readdir(logsDir).catch(() => []);
+  const files = await fs.promises.readdir(getLogsDir()).catch(() => []);
   const now = Date.now();
   const cutoff = now - keepDays * 24 * 60 * 60 * 1000;
   await Promise.all(
     files
       .filter((f) => f.startsWith('app-') && f.endsWith('.log'))
       .map(async (f) => {
-        const full = path.join(logsDir, f);
+        const full = path.join(getLogsDir(), f);
         const stat = await fs.promises.stat(full).catch(() => null as any);
         if (!stat) return;
         if (stat.mtimeMs < cutoff) {
@@ -70,16 +77,18 @@ export const patchConsoleToFile = () => {
   };
 
   const toMsg = (args: any[]): string =>
-    args
-      .map((a) => {
-        if (typeof a === 'string') return a;
-        try {
-          return JSON.stringify(a);
-        } catch {
-          return String(a);
-        }
-      })
-      .join(' ');
+    redactSecrets(
+      args
+        .map((a) => {
+          if (typeof a === 'string') return a;
+          try {
+            return JSON.stringify(a);
+          } catch {
+            return String(a);
+          }
+        })
+        .join(' ')
+    );
 
   console.log = (...args: any[]) => {
     originals.log(...args);
@@ -102,5 +111,3 @@ export const patchConsoleToFile = () => {
     log('debug', 'console', toMsg(args));
   };
 };
-
-export const getLogsDir = (): string => logsDir;

@@ -1,7 +1,9 @@
 param(
   [switch]$NoStart,
   [switch]$SkipInstall,
-  [switch]$SkipBuild
+  [switch]$SkipBuild,
+  [ValidateSet('private', 'public', 'domain', 'private,public', 'domain,private', 'domain,private,public')]
+  [string]$FirewallProfile = 'private'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,8 +52,18 @@ if (-not $root) { $root = (Get-Location).Path }
 Write-Host "BetterWriter one-click deploy (Windows)"
 Write-Host "Path: $root"
 
-try { node -v | Out-Null } catch { throw "Node.js not found. Please install Node.js 18+." }
-try { npm -v | Out-Null } catch { throw "npm not found. Please install Node.js 18+ (includes npm)." }
+try { node -v | Out-Null } catch { throw "Node.js not found. Please install Node.js 20.19+ (or 22.12+, recommended 22 LTS)." }
+try { npm -v | Out-Null } catch { throw "npm not found. Please install Node.js 20.19+ (or 22.12+, includes npm)." }
+
+$nodeVersion = (node -p "process.versions.node").Trim()
+$nodeParts = $nodeVersion.Split('.')
+$nodeMajor = [int]$nodeParts[0]
+$nodeMinor = [int]$nodeParts[1]
+$nodeOk = ($nodeMajor -eq 20 -and $nodeMinor -ge 19) -or ($nodeMajor -eq 22 -and $nodeMinor -ge 12) -or ($nodeMajor -gt 22)
+if (-not $nodeOk) {
+  throw "Unsupported Node.js v$nodeVersion. Required: ^20.19.0 || >=22.12.0 (see .nvmrc)."
+}
+Write-Host "Node.js v$nodeVersion"
 
 $serverEnvPath = Join-Path $root 'server\.env'
 if (-not (Test-Path $serverEnvPath)) {
@@ -92,12 +104,12 @@ if ($changed) {
 if (-not $SkipInstall) {
   Write-Host "Installing frontend dependencies..."
   Push-Location $root
-  npm install
+  npm ci
   Pop-Location
 
   Write-Host "Installing backend dependencies..."
   Push-Location (Join-Path $root 'server')
-  npm install
+  npm ci
   Pop-Location
 }
 
@@ -117,14 +129,14 @@ if ($ip) {
 
 if (Test-IsAdmin) {
   try {
-    netsh advfirewall firewall add rule name=BetterWriter-3001 dir=in action=allow protocol=TCP localport=3001 profile=private,public | Out-Null
-    Write-Host "Tried to allow inbound TCP 3001 in Windows Firewall."
+    netsh advfirewall firewall add rule name=BetterWriter-3001 dir=in action=allow protocol=TCP localport=3001 profile=$FirewallProfile | Out-Null
+    Write-Host "Tried to allow inbound TCP 3001 in Windows Firewall (profile=$FirewallProfile)."
   } catch {
     Write-Host "Failed to configure firewall automatically. Allow inbound TCP 3001 manually."
   }
 } else {
   Write-Host "If LAN devices cannot access, run as Admin PowerShell:"
-  Write-Host "netsh advfirewall firewall add rule name=BetterWriter-3001 dir=in action=allow protocol=TCP localport=3001 profile=private,public"
+  Write-Host "netsh advfirewall firewall add rule name=BetterWriter-3001 dir=in action=allow protocol=TCP localport=3001 profile=$FirewallProfile"
 }
 
 if ($NoStart) {

@@ -7,6 +7,7 @@ import DeviceSession from '../models/DeviceSession';
 export type AuthUser = {
   id: number;
   username: string;
+  role: 'user' | 'admin';
   dsid?: string;
 };
 
@@ -32,6 +33,11 @@ export const authenticateToken = async (req: any, res: Response, next: NextFunct
     const user = await User.findByPk(payload.id);
     if (!user) {
       return res.status(401).json({ error: 'Session expired', code: 'SESSION_EXPIRED' });
+    }
+
+    // 禁用账号优先拒绝：即使 tokenVersion 已同步递增，也返回明确的 ACCOUNT_DISABLED。
+    if ((user as any).status === 'disabled') {
+      return res.status(403).json({ error: 'Account disabled', code: 'ACCOUNT_DISABLED' });
     }
 
     const tokenVersion = typeof payload.v === 'number' ? payload.v : Number(payload.v);
@@ -66,7 +72,8 @@ export const authenticateToken = async (req: any, res: Response, next: NextFunct
       void DeviceSession.update({ lastSeenAt: now, updatedAt: now }, { where: { id: dsid } }).catch(() => undefined);
     }
 
-    req.user = { id: user.id, username: user.username, dsid } as AuthUser;
+    const role: 'user' | 'admin' = (user as any).role === 'admin' ? 'admin' : 'user';
+    req.user = { id: user.id, username: user.username, role, dsid } as AuthUser;
     next();
   } catch {
     return res.status(401).json({ error: 'Session expired', code: 'SESSION_EXPIRED' });

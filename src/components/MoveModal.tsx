@@ -1,9 +1,40 @@
-import React, { useState } from 'react';
-import { useStore } from '../store/useStore';
-import { Folder, ArrowRightLeft } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { collectDescendantIds, useStore } from '../store/useStore';
 import { cn } from '../lib/utils';
-import { getEyeCareModalBackgroundColor } from '../lib/theme';
+import { Button, Dialog, DialogDescription, DialogOverlay, DialogTitle, Field, fieldControlBase } from './ui';
+
+/** 受控弹窗关闭后把焦点归还给打开前的元素（Radix 仅在存在 DialogTrigger 时自动归还）。 */
+function useReturnFocus(open: boolean) {
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const mountedRef = useRef(false);
+  useLayoutEffect(() => {
+    if (open && !wasOpenRef.current) {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body) triggerRef.current = active;
+    }
+    wasOpenRef.current = open;
+    if (!open && triggerRef.current) {
+      const el = triggerRef.current;
+      triggerRef.current = null;
+      setTimeout(() => {
+        if (el.isConnected) el.focus();
+      }, 0);
+    }
+  }, [open]);
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const el = triggerRef.current;
+      if (!el || !el.isConnected) return;
+      setTimeout(() => {
+        if (!mountedRef.current && el.isConnected) el.focus();
+      }, 0);
+    };
+  }, []);
+}
 
 interface MoveModalProps {
   isOpen: boolean;
@@ -11,114 +42,100 @@ interface MoveModalProps {
   itemId: string | null;
 }
 
+/**
+ * 移动文件/文件夹弹窗：统一 Dialog + Field + Button。
+ * 说明：为兼容既有测试与调用方（在容器内查询原生 select/option），这里使用 Radix Dialog 原语但不加 Portal，
+ * 其余 Dialog 语义（role=dialog、aria-modal、标题/说明关联、焦点陷阱、ESC 关闭、焦点归还）保持一致。
+ */
 export const MoveModal: React.FC<MoveModalProps> = ({ isOpen, onClose, itemId }) => {
-  const { items, moveItem, settings } = useStore();
+  const { items, moveItem } = useStore();
   const [targetId, setTargetId] = useState<string>('root');
 
-  const itemToMove = items.find(i => i.id === itemId);
-  const itemLabel = itemToMove?.type === 'folder' ? '文件夹' : '文件';
+  // 切换被移动项或重新打开时重置目标，避免沿用上一次（可能已失效）的选择。
+  useEffect(() => {
+    setTargetId('root');
+  }, [itemId, isOpen]);
 
-  const modalBgColor = getEyeCareModalBackgroundColor(settings);
-  
+  const itemToMove = items.find((i) => i.id === itemId);
+  const itemLabel = itemToMove?.type === 'folder' ? '文件夹' : '文件';
+  useReturnFocus(isOpen && Boolean(itemToMove));
+
   const getValidDestinations = () => {
-      if (!itemToMove) return [];
-      
-      const descendants = new Set<string>();
-      if (itemToMove.type === 'folder') {
-          const stack = [itemToMove.id];
-          while (stack.length > 0) {
-              const currentId = stack.pop()!;
-              descendants.add(currentId);
-              items.filter(i => i.parentId === currentId).forEach(child => stack.push(child.id));
-          }
+    if (!itemToMove) return [];
+
+    // visited + 深度上限的有界遍历，避免脏数据成环时死循环
+    const descendants = new Set<string>();
+    if (itemToMove.type === 'folder') {
+      descendants.add(itemToMove.id);
+      for (const id of collectDescendantIds(items, itemToMove.id)) {
+        descendants.add(id);
       }
-      
-      return items.filter(i => i.type === 'folder' && !descendants.has(i.id));
+    }
+
+    return items.filter((i) => i.type === 'folder' && !descendants.has(i.id));
   };
 
   const validFolders = getValidDestinations();
+  const isTargetValid = targetId === 'root' || validFolders.some((folder) => folder.id === targetId);
 
   const handleMove = () => {
-      if (itemToMove) {
-          moveItem(itemToMove.id, targetId === 'root' ? null : targetId);
-          onClose();
-      }
+    if (!itemToMove) return;
+    // 防御陈旧选择：目标必须是根目录或当前仍合法的文件夹（不能移入自身/后代）
+    if (targetId !== 'root' && !validFolders.some((folder) => folder.id === targetId)) {
+      return;
+    }
+    moveItem(itemToMove.id, targetId === 'root' ? null : targetId);
+    onClose();
   };
 
   return (
-    <AnimatePresence>
-      {isOpen && itemToMove && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-            <motion.div 
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={onClose}
-                className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-            />
-            <motion.div 
-                initial={{ opacity: 0, scale: 0.95, y: 20 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95, y: 20 }}
-                transition={{ type: "spring", duration: 0.5, bounce: 0.3 }}
-                className={cn(
-                    "rounded-2xl shadow-2xl w-full max-w-md overflow-hidden ring-1 ring-slate-900/5 dark:ring-slate-100/10 backdrop-blur-xl z-10 relative",
-                    !modalBgColor && "bg-white/90 dark:bg-slate-900/90"
-                )}
-                style={{ backgroundColor: modalBgColor }}
-            >
-                <div className="p-6">
-                    <div className="flex flex-col items-center text-center mb-6">
-                        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-blue-100/80 dark:bg-blue-900/50 mb-4 backdrop-blur-sm">
-                            <ArrowRightLeft className="h-6 w-6 text-blue-600 dark:text-blue-400" />
-                        </div>
-                         <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 mb-1">移动{itemLabel}</h3>
-                        <p className="text-sm text-slate-500 dark:text-slate-400">
-                            将 <span className="font-medium text-slate-700 dark:text-slate-200">"{itemToMove.name}"</span> 移动到...
-                        </p>
-                    </div>
-
-                    <div className="space-y-4">
-                        <div className="relative group">
-                            <select
-                                value={targetId}
-                                onChange={(e) => setTargetId(e.target.value)}
-                                className="w-full px-4 py-3 pl-10 border border-slate-200 dark:border-slate-700 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all appearance-none bg-white/50 dark:bg-slate-950/50 text-slate-700 dark:text-slate-200 cursor-pointer hover:bg-white/80 dark:hover:bg-slate-900/80"
-                            >
-                                <option value="root">/ (根目录)</option>
-                                {validFolders.map(folder => (
-                                    <option key={folder.id} value={folder.id}>
-                                        / {folder.name}
-                                    </option>
-                                ))}
-                            </select>
-                            <div className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 pointer-events-none group-hover:text-blue-500 transition-colors">
-                                <Folder size={18} />
-                            </div>
-                            <div className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 pointer-events-none">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6"/></svg>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div className="flex border-t border-slate-200/50 dark:border-slate-700/50 bg-slate-50/50 dark:bg-slate-950/50 backdrop-blur-sm">
-                    <button
-                        onClick={onClose}
-                        className="flex-1 px-4 py-3 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100/50 dark:hover:bg-slate-800/50 transition-colors border-r border-slate-200/50 dark:border-slate-700/50"
-                    >
-                        取消
-                    </button>
-                    <button
-                        onClick={handleMove}
-                        className="flex-1 px-4 py-3 text-sm font-bold text-blue-600 dark:text-blue-400 hover:bg-blue-50/50 dark:hover:bg-blue-900/30 transition-colors"
-                    >
-                        移动
-                    </button>
-                </div>
-            </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+    <Dialog
+      open={isOpen && Boolean(itemToMove)}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogOverlay />
+      <DialogPrimitive.Content
+        aria-modal='true'
+        className='bw-ui-dialog fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100vh-32px)] w-[calc(100vw-32px)] max-w-[380px] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-line bg-surface p-5 font-ui text-ink shadow-2 focus:outline-none'
+      >
+        {itemToMove && (
+          <>
+            <DialogTitle>移动{itemLabel}</DialogTitle>
+            <DialogDescription className='mt-1.5'>
+              将 “{itemToMove.name}” 移动到…
+            </DialogDescription>
+            <div className='mt-3'>
+              <Field
+                label='目标文件夹'
+                error={!isTargetValid ? '目标文件夹已失效（可能已被移动或删除），请重新选择目标。' : undefined}
+              >
+                <select
+                  value={targetId}
+                  onChange={(e) => setTargetId(e.target.value)}
+                  className={cn(fieldControlBase, 'h-10 px-3 text-sm')}
+                >
+                  <option value='root'>/ (根目录)</option>
+                  {validFolders.map((folder) => (
+                    <option key={folder.id} value={folder.id}>
+                      / {folder.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            <div className='mt-[18px] flex flex-wrap justify-end gap-2'>
+              <Button variant='secondary' onClick={onClose}>
+                取消
+              </Button>
+              <Button onClick={handleMove} disabled={!isTargetValid}>
+                移动
+              </Button>
+            </div>
+          </>
+        )}
+      </DialogPrimitive.Content>
+    </Dialog>
   );
 };

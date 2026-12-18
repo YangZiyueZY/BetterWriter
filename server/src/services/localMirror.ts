@@ -1,9 +1,10 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { resolveRelativePath, toNotesMirrorPath } from './syncPaths';
+import { getMirrorBaseDir } from '../lib/paths';
 
 export const getLocalMirrorBaseDir = (): string => {
-  return path.resolve(process.cwd(), '..', 'BetterWriter');
+  return getMirrorBaseDir();
 };
 
 const resolveInside = (baseDir: string, targetPath: string): string => {
@@ -83,4 +84,11 @@ export const mirrorDelete = async (userId: number, fileId: string): Promise<void
       }
     })
   );
+};
+
+// 删除用户时清理其整个本地 mirror 目录（<base>/<userId>）。
+export const removeUserMirror = async (userId: number): Promise<void> => {
+  const baseDir = getLocalMirrorBaseDir();
+  const target = resolveInside(baseDir, path.join(baseDir, String(userId)));
+  await fs.rm(target, { recursive: true, force: true }).catch(() => undefined);
 };

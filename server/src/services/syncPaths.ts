@@ -1,5 +1,7 @@
 import path from 'path';
 import File from '../models/File';
+import { MAX_TREE_DEPTH } from './fileTree';
+import { siblingCanonicalKey } from './nameUniqueness';
 
 const INVALID_WIN_CHARS = /[<>:"/\\|?*\x00-\x1F]/g;
 
@@ -11,16 +13,15 @@ export const sanitizeSegment = (raw: string): string => {
 };
 
 const isFolder = (f: any) => f?.type === 'folder';
-const isFile = (f: any) => f?.type === 'file';
 
 const normalizeExt = (format: unknown): 'md' | 'txt' => (format === 'md' ? 'md' : 'txt');
 
-const ensureUniqueSegment = (desired: string, existingLower: Set<string>) => {
+const ensureUniqueSegment = (desired: string, existingLower: Set<string>, keyOf: (candidate: string) => string) => {
   const base = desired;
-  if (!existingLower.has(base.toLocaleLowerCase())) return base;
+  if (!existingLower.has(keyOf(base))) return base;
   for (let i = 1; i < 1000; i += 1) {
     const candidate = `${base} (${i})`;
-    if (!existingLower.has(candidate.toLocaleLowerCase())) return candidate;
+    if (!existingLower.has(keyOf(candidate))) return candidate;
   }
   return `${base} (999)`;
 };
@@ -32,34 +33,37 @@ const stripDuplicateExt = (name: string, ext: 'md' | 'txt') => {
   return name;
 };
 
+const loadSiblingKeys = async (userId: number, parentId: string | null, selfId: string): Promise<Set<string>> => {
+  const siblings = await File.findAll({ where: { userId, parentId } as any });
+  const keys = new Set<string>();
+  for (const s of siblings as any[]) {
+    if (String(s.getDataValue('id')) === selfId) continue;
+    keys.add(
+      siblingCanonicalKey(
+        sanitizeSegment(String(s.getDataValue('name') || '')),
+        String(s.getDataValue('type') || 'file'),
+        s.getDataValue('format')
+      )
+    );
+  }
+  return keys;
+};
+
 const uniqueFolderName = async (userId: number, parentId: string | null, folderName: string, selfId: string) => {
-  const siblings = await File.findAll({ where: { userId, parentId, type: 'folder' } as any });
-  const existing = new Set(
-    siblings
-      .filter((s: any) => String(s.getDataValue('id')) !== selfId)
-      .map((s: any) => String(s.getDataValue('name') || '').toLocaleLowerCase())
-  );
-  return ensureUniqueSegment(folderName, existing);
+  const existing = await loadSiblingKeys(userId, parentId, selfId);
+  return ensureUniqueSegment(sanitizeSegment(folderName), existing, (c) => siblingCanonicalKey(sanitizeSegment(c), 'folder', null));
 };
 
 const uniqueFileName = async (userId: number, parentId: string | null, baseName: string, ext: 'md' | 'txt', selfId: string) => {
-  const siblings = await File.findAll({ where: { userId, parentId, type: 'file' } as any });
-  const existing = new Set(
-    siblings
-      .filter((s: any) => String(s.getDataValue('id')) !== selfId)
-      .map((s: any) => {
-        const n = sanitizeSegment(String(s.getDataValue('name') || ''));
-        const e = normalizeExt(s.getDataValue('format'));
-        const stem = stripDuplicateExt(n, e);
-        return `${stem}.${e}`.toLocaleLowerCase();
-      })
-  );
-  const desiredStem = stripDuplicateExt(baseName, ext);
+  const existing = await loadSiblingKeys(userId, parentId, selfId);
+  const cleaned = sanitizeSegment(baseName);
+  const desiredStem = stripDuplicateExt(cleaned, ext);
+  const keyOf = (candidate: string) => siblingCanonicalKey(candidate, 'file', ext);
   const desiredFileName = `${desiredStem}.${ext}`;
-  if (!existing.has(desiredFileName.toLocaleLowerCase())) return desiredFileName;
+  if (!existing.has(keyOf(desiredFileName))) return desiredFileName;
   for (let i = 1; i < 1000; i += 1) {
     const candidate = `${desiredStem} (${i}).${ext}`;
-    if (!existing.has(candidate.toLocaleLowerCase())) return candidate;
+    if (!existing.has(keyOf(candidate))) return candidate;
   }
   return `${desiredStem} (999).${ext}`;
 };
@@ -67,10 +71,10 @@ const uniqueFileName = async (userId: number, parentId: string | null, baseName:
 export const resolveFolderSegments = async (userId: number, folderId: string | null): Promise<string[]> => {
   const segments: string[] = [];
   let current: string | null = folderId;
-  const guard = new Set<string>();
-  while (current) {
-    if (guard.has(current)) break;
-    guard.add(current);
+  const visited = new Set<string>();
+  while (current && segments.length < MAX_TREE_DEPTH) {
+    if (visited.has(current)) break;
+    visited.add(current);
     const f: any = await File.findOne({ where: { id: current, userId } });
     if (!f || !isFolder(f)) break;
     const name = sanitizeSegment(String(f.getDataValue('name') || '未命名'));

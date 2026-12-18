@@ -7,6 +7,7 @@ class User extends Model {
   public password!: string;
   public tokenVersion!: number;
   public status!: 'active' | 'disabled';
+  public role!: 'user' | 'admin';
   public lastLoginAt!: number | null;
   public mobileKey!: string | null;
   public avatar!: string | null;
@@ -37,6 +38,11 @@ User.init(
       type: DataTypes.STRING,
       allowNull: false,
       defaultValue: 'active',
+    },
+    role: {
+      type: DataTypes.STRING,
+      allowNull: false,
+      defaultValue: 'user',
     },
     lastLoginAt: {
       type: DataTypes.INTEGER,

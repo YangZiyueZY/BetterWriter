@@ -1,19 +1,27 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 
+const proxyTarget =
+  process.env.VITE_DEV_PROXY_TARGET?.trim() || 'http://localhost:3001'
+
+const proxy = {
+  '/api': {
+    target: proxyTarget,
+    changeOrigin: true,
+  },
+  '/uploads': {
+    target: proxyTarget,
+    changeOrigin: true,
+  },
+}
+
 export default defineConfig({
   plugins: [react()],
   server: {
-    proxy: {
-      '/api': {
-        target: 'http://localhost:3001',
-        changeOrigin: true,
-      },
-      '/uploads': {
-        target: 'http://localhost:3001',
-        changeOrigin: true,
-      },
-    },
+    proxy,
+  },
+  preview: {
+    proxy,
   },
   build: {
     rollupOptions: {
@@ -24,6 +32,7 @@ export default defineConfig({
           if (id.includes('framer-motion')) return 'motion';
           if (id.includes('react-markdown') || id.includes('remark-') || id.includes('rehype-') || id.includes('unist') || id.includes('mdast')) return 'markdown';
           if (id.includes('react-syntax-highlighter')) return 'syntax';
+          if (id.includes('@mermaid-js/mermaid-zenuml') || id.includes('@zenuml')) return 'zenuml';
           if (id.includes('mermaid')) return 'mermaid';
           if (id.includes('katex')) return 'katex';
         },

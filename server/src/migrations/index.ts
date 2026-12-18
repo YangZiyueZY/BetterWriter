@@ -7,6 +7,7 @@ import { migration005CreateAdminAudit } from './005-create-admin-audit';
 import { migration006CreateDeviceSessions } from './006-create-device-sessions';
 import { migration007CreateSecurityAlerts } from './007-create-security-alerts';
 import { migration008CreateDeviceAudits } from './008-create-device-audits';
+import { migration009AddUserRole } from './009-add-user-role';
 
 export const migrations = [
   migration001AddMobileKey,
@@ -17,4 +18,5 @@ export const migrations = [
   migration006CreateDeviceSessions,
   migration007CreateSecurityAlerts,
   migration008CreateDeviceAudits,
+  migration009AddUserRole,
 ];

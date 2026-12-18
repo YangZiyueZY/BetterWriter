@@ -32,10 +32,11 @@ const defaultConfig: LoadingConfig = {
   title: '正在加载…',
   slowHintText: '加载时间较长，请稍候…',
   blockInteraction: true,
+  // 纸墨令牌：遮罩与强调色跟随当前纸张主题（不写死色值）
   theme: {
-    accentColor: '#3b82f6',
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
-    textColor: '#0f172a',
+    accentColor: 'var(--paper-accent)',
+    backgroundColor: 'var(--paper-overlay)',
+    textColor: 'var(--paper-ink)',
   },
 };
 

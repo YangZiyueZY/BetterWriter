@@ -32,7 +32,17 @@ const loadKatex = async () => {
         mod = await import('katex/dist/katex.mjs');
       }
       
-      return (mod.default || mod) as KatexApi;
+      const katex = (mod.default || mod) as KatexApi & { __defineMacro?: unknown };
+      // mhchem 扩展：让 \ce{} / \pu{} 化学式可渲染（KaTeX 通过 __defineMacro 注册宏）
+      if (typeof katex.__defineMacro === 'function') {
+        try {
+          // @ts-expect-error katex mhchem 扩展未提供类型声明
+          await import('katex/contrib/mhchem');
+        } catch (e) {
+          console.warn('Failed to load KaTeX mhchem extension:', e);
+        }
+      }
+      return katex;
     })();
   }
   return katexPromise;
@@ -79,23 +89,25 @@ export const MathKatex: React.FC<MathKatexProps> = ({ value, displayMode }) => {
 
   if (error) {
     return (
-      <code className="text-red-500 dark:text-red-400">
+      <code className="font-mono text-danger" title={error}>
         {normalized}
       </code>
     );
   }
 
   if (!html) {
-    return (
-      <code className="text-slate-500 dark:text-slate-400">
-        {normalized}
-      </code>
-    );
+    return <code className="font-mono text-ink-3">{normalized}</code>;
   }
 
   if (displayMode) {
-    return <div data-bw-block="math" className="my-4 overflow-x-auto" dangerouslySetInnerHTML={{ __html: html }} />;
+    return (
+      <div
+        data-bw-block="math"
+        className="my-4 overflow-x-auto text-ink [&_.katex-display]:my-0"
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+    );
   }
 
-  return <span dangerouslySetInnerHTML={{ __html: html }} />;
+  return <span className="text-ink" dangerouslySetInnerHTML={{ __html: html }} />;
 };

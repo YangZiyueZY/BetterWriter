@@ -3,8 +3,24 @@ import type { FileSystemItem } from '../types';
 import { setBackendDown, setBackendUp } from '../lib/backendStatus';
 import { startLoading, stopLoading } from '../lib/loadingManager';
 
-const defaultApiUrl = typeof window !== 'undefined' ? `http://${window.location.hostname}:3001/api` : 'http://localhost:3001/api';
-const API_URL = (import.meta as any).env?.VITE_API_BASE_URL || (import.meta as any).env?.DEV ? '/api' : defaultApiUrl;
+export interface ApiEnv {
+  VITE_API_BASE_URL?: string;
+}
+
+/**
+ * 解析 API 基址：
+ * - 默认同源 `/api`（开发环境走 Vite 代理，生产环境由同源反代提供）；
+ * - 显式配置的 `VITE_API_BASE_URL` 原样生效，仅去掉首尾空白与尾部斜杠；
+ * - 不再回退到 `http://<host>:3001/api`，避免生产环境硬编码端口/协议。
+ */
+export const resolveApiBaseUrl = (env?: ApiEnv | null): string => {
+  const raw = typeof env?.VITE_API_BASE_URL === 'string' ? env.VITE_API_BASE_URL.trim() : '';
+  if (!raw) return '/api';
+  const withoutTrailingSlash = raw.replace(/\/+$/, '');
+  return withoutTrailingSlash || '/api';
+};
+
+const API_URL = resolveApiBaseUrl((import.meta as any).env);
 
 const api = axios.create({
   baseURL: API_URL,
@@ -56,8 +72,9 @@ api.interceptors.response.use(
     }
     if (
       typeof window !== 'undefined' &&
-      status === 401 &&
-      (code === 'SERVER_RESTARTED' || code === 'PASSWORD_CHANGED' || code === 'SESSION_EXPIRED' || code === 'DEVICE_REMOVED')
+      ((status === 401 &&
+        (code === 'SERVER_RESTARTED' || code === 'PASSWORD_CHANGED' || code === 'SESSION_EXPIRED' || code === 'DEVICE_REMOVED')) ||
+        (status === 403 && code === 'ACCOUNT_DISABLED'))
     ) {
       try {
         localStorage.removeItem('betterwriter-storage-v2');
@@ -73,8 +90,14 @@ export const fileApi = {
     const response = await api.get<FileSystemItem[]>('/files');
     return response.data;
   },
-  getOne: async (id: string, opts?: { silent?: boolean }) => {
-    const response = await api.get<FileSystemItem>(`/files/${id}`, (opts?.silent ? ({ __bwSkipLoading: true } as any) : undefined) as any);
+  getOne: async (id: string, opts?: { silent?: boolean; signal?: AbortSignal }) => {
+    const config: any = {};
+    if (opts?.silent) config.__bwSkipLoading = true;
+    if (opts?.signal) config.signal = opts.signal;
+    const response = await api.get<FileSystemItem>(
+      `/files/${id}`,
+      Object.keys(config).length > 0 ? config : undefined
+    );
     return response.data;
   },
 

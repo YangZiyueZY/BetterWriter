@@ -16,6 +16,9 @@ const authenticateMobileKey = async (req: any, res: any, next: any) => {
     if (!user) {
       return res.status(401).json({ error: 'Invalid mobile key' });
     }
+    if ((user as any).status === 'disabled') {
+      return res.status(403).json({ error: 'Account disabled', code: 'ACCOUNT_DISABLED' });
+    }
     req.user = user;
     next();
   } catch (error) {
@@ -31,7 +34,8 @@ router.get('/sync/:key', authenticateMobileKey, (req: any, res) => {
     message: 'Mobile interface connected',
     user: {
       id: req.user.id,
-      username: req.user.username
+      username: req.user.username,
+      role: req.user.role === 'admin' ? 'admin' : 'user'
     }
   });
 });

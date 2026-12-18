@@ -78,3 +78,34 @@ describe('MarkdownPreview syntax compatibility', () => {
     expect(screen.getByText('italic').tagName.toLowerCase()).toBe('em');
   });
 });
+
+describe('Paper & Ink 预览排版令牌', () => {
+  it('标题阶梯、链接、引用与高亮使用纸墨令牌', () => {
+    const md = ['# 标题', '', '> 引用', '', '[链接](https://example.com)', '', '==高亮=='].join('\n');
+    const { container } = render(<MarkdownPreview content={md} settings={settings} compact />);
+    expect(container.firstElementChild?.className).toContain('font-body');
+    const h1 = container.querySelector('h1')!;
+    expect(h1.className).toContain('font-serif');
+    expect(h1.className).toContain('text-ink');
+    expect(container.querySelector('a')!.className).toContain('text-accent');
+    expect(container.querySelector('blockquote')!.className).toContain('border-accent');
+    expect(container.querySelector('mark')!.className).toContain('bg-accent-soft');
+  });
+
+  it('表格、行内代码与代码块使用纸墨令牌而非硬编码色板', () => {
+    const md = ['| a | b |', '| - | - |', '| 1 | 2 |', '', '`inline`', '', '```js', 'const a = 1;', '```'].join('\n');
+    const { container } = render(<MarkdownPreview content={md} settings={settings} />);
+    const table = container.querySelector('table')!;
+    expect(table).toBeTruthy();
+    expect(table.parentElement?.className).toContain('overflow-x-auto');
+    expect(container.querySelector('th')!.className).toContain('border-line');
+    const inlineCode = Array.from(container.querySelectorAll('code')).find((el) => el.textContent === 'inline')!;
+    expect(inlineCode.className).toContain('bg-surface-2');
+    // 代码块高亮组件异步加载：加载前是 pre 回退，加载后是外层容器，二者都使用 bg-paper 令牌
+    const codeHost = container.querySelector('pre') ?? container.querySelector('div.bg-paper');
+    expect(codeHost).toBeTruthy();
+    expect(codeHost!.className).toContain('bg-paper');
+    expect(container.innerHTML).not.toContain('prose-slate');
+    expect(container.innerHTML).not.toContain('bg-slate');
+  });
+});

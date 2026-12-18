@@ -4,7 +4,74 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <title>BetterWriter - 优雅的写作体验</title>
+    <!-- 首屏防闪白：在样式/React 绘制前按持久化设置写入 <html data-theme data-mode>（与 src/lib/themeSettings.ts 逻辑一致） -->
+    <script>
+      (function () {
+        try {
+          var PAPER_KEYS = ['moon', 'mung', 'almond', 'autumn', 'sky', 'aurora', 'grass', 'night'];
+          var LIGHT_KEYS = ['moon', 'mung', 'almond', 'autumn', 'sky', 'aurora', 'grass'];
+          var RGB_TO_PAPER = {
+            '255,255,255': 'moon',
+            '199,237,204': 'mung',
+            '250,249,222': 'almond',
+            '255,242,226': 'autumn',
+            '220,226,241': 'sky',
+            '234,234,239': 'aurora',
+            '227,237,205': 'grass'
+          };
+          function mapRgb(raw) {
+            if (typeof raw !== 'string') return null;
+            var m = raw.match(/rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i);
+            if (!m) return null;
+            return RGB_TO_PAPER[Number(m[1]) + ',' + Number(m[2]) + ',' + Number(m[3])] || null;
+          }
+          function isLight(key) { return LIGHT_KEYS.indexOf(key) >= 0; }
+          var settings = {};
+          try {
+            var raw = window.localStorage.getItem('betterwriter-storage-v2');
+            if (raw) {
+              var parsed = JSON.parse(raw);
+              settings = (parsed && parsed.state && parsed.state.settings) || {};
+            }
+          } catch (e) {}
+          var theme = PAPER_KEYS.indexOf(settings.theme) >= 0 ? settings.theme : null;
+          var mapped = mapRgb(settings.backgroundColor);
+          if (!theme) theme = mapped || 'moon';
+          var mode = (settings.themeMode === 'light' || settings.themeMode === 'dark' || settings.themeMode === 'system')
+            ? settings.themeMode
+            : (settings.darkMode === true ? 'dark' : 'light');
+          var lastLight = isLight(settings.lastLightTheme) ? settings.lastLightTheme
+            : (isLight(theme) ? theme : (isLight(mapped) ? mapped : 'moon'));
+          var mq = null;
+          try { mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null; } catch (e) {}
+          function resolve() {
+            var dark = mode === 'dark' || (mode === 'system' && !!(mq && mq.matches));
+            var effective = dark ? 'night' : (isLight(theme) ? theme : lastLight);
+            var root = document.documentElement;
+            root.setAttribute('data-theme', effective);
+            root.setAttribute('data-mode', dark ? 'dark' : 'light');
+            if (root.classList) root.classList.toggle('dark', dark);
+            root.style.setProperty('color-scheme', dark ? 'dark' : 'light');
+            root.setAttribute('data-body-font',
+              settings.bodyFont === 'ui' || settings.bodyFont === 'kai' || settings.bodyFont === 'serif'
+                ? settings.bodyFont : 'serif');
+            root.setAttribute('data-reduce-motion', settings.reduceMotion === true ? 'true' : 'false');
+            if (settings.reduceMotion === true) {
+              var markBody = function () { if (document.body) document.body.classList.add('reduce-motion'); };
+              if (document.body) markBody();
+              else document.addEventListener('DOMContentLoaded', markBody);
+            }
+          }
+          resolve();
+          if (mode === 'system' && mq) {
+            if (typeof mq.addEventListener === 'function') mq.addEventListener('change', resolve);
+            else if (typeof mq.addListener === 'function') mq.addListener(resolve);
+          }
+        } catch (e) { /* 首屏脚本失败时回退到 :root 月白令牌 */ }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

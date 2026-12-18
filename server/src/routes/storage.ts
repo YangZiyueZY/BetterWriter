@@ -7,11 +7,14 @@ import { S3Client, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { createClient } from 'webdav';
 import File from '../models/File';
 import { enqueueFilesSync, enqueueFullSync } from '../services/syncQueue';
-import { assertSafeRemoteUrl } from '../lib/ssrf';
+import { ensureSafeWebdavFetch } from '../services/cloudSync';
+import { assertSafeRemoteUrl, createSafeAgents } from '../lib/ssrf';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
+import { collectSubtree } from '../services/fileTree';
 
 const router = express.Router();
 
-const allowPrivateStorageEndpoints =
+const allowPrivateStorageEndpoints = () =>
   process.env.ALLOW_PRIVATE_STORAGE_ENDPOINTS === 'true' || process.env.NODE_ENV !== 'production';
 
 router.get('/', authenticateToken, async (req: any, res) => {
@@ -54,7 +57,7 @@ router.put('/', authenticateToken, async (req: any, res) => {
       if (typeof s3Config.endpoint === 'string') {
         const endpoint = s3Config.endpoint.trim();
         if (endpoint) {
-          upsertData.s3Endpoint = (await assertSafeRemoteUrl(endpoint, { allowPrivate: allowPrivateStorageEndpoints })).toString();
+          upsertData.s3Endpoint = (await assertSafeRemoteUrl(endpoint, { allowPrivate: allowPrivateStorageEndpoints() })).toString();
         } else {
           upsertData.s3Endpoint = '';
         }
@@ -73,7 +76,7 @@ router.put('/', authenticateToken, async (req: any, res) => {
       if (typeof webDavConfig.url === 'string') {
         const url = webDavConfig.url.trim();
         if (url) {
-          upsertData.webdavUrl = (await assertSafeRemoteUrl(url, { allowPrivate: allowPrivateStorageEndpoints })).toString();
+          upsertData.webdavUrl = (await assertSafeRemoteUrl(url, { allowPrivate: allowPrivateStorageEndpoints() })).toString();
         } else {
           upsertData.webdavUrl = '';
         }
@@ -116,9 +119,10 @@ router.post('/test', authenticateToken, async (req: any, res) => {
       }
 
       const safeEndpoint = s3Endpoint
-        ? (await assertSafeRemoteUrl(s3Endpoint, { allowPrivate: allowPrivateStorageEndpoints })).toString()
+        ? (await assertSafeRemoteUrl(s3Endpoint, { allowPrivate: allowPrivateStorageEndpoints() })).toString()
         : undefined;
 
+      const s3Agents = createSafeAgents(allowPrivateStorageEndpoints());
       const client = new S3Client({
         region: s3Region,
         endpoint: safeEndpoint,
@@ -127,6 +131,7 @@ router.post('/test', authenticateToken, async (req: any, res) => {
           secretAccessKey: decryptString(s3SecretKeyEnc),
         },
         forcePathStyle: true,
+        requestHandler: new NodeHttpHandler({ httpAgent: s3Agents.httpAgent, httpsAgent: s3Agents.httpsAgent }),
       });
 
       await client.send(new ListObjectsV2Command({ Bucket: s3Bucket, MaxKeys: 1 }));
@@ -141,12 +146,16 @@ router.post('/test', authenticateToken, async (req: any, res) => {
         return res.json({ ok: false, message: 'WebDAV config incomplete' });
       }
 
-      const u = await assertSafeRemoteUrl(webdavUrl, { allowPrivate: allowPrivateStorageEndpoints });
+      const u = await assertSafeRemoteUrl(webdavUrl, { allowPrivate: allowPrivateStorageEndpoints() });
 
+      await ensureSafeWebdavFetch();
+      const davAgents = createSafeAgents(allowPrivateStorageEndpoints());
       const client = createClient(u.toString(), {
         username: webdavUsername,
         password: decryptString(webdavPasswordEnc),
-      });
+        httpAgent: davAgents.httpAgent,
+        httpsAgent: davAgents.httpsAgent,
+      } as any);
       await client.getDirectoryContents('/');
       return res.json({ ok: true });
     }
@@ -174,23 +183,16 @@ router.post('/sync-item', authenticateToken, async (req: any, res) => {
     const id = String(req.body?.id || '');
     if (!id) return res.status(400).json({ ok: false, message: 'Missing id' });
     const all = await File.findAll({ where: { userId: req.user.id } });
-    const map = new Map<string, any>();
-    for (const f of all) map.set(String((f as any).getDataValue('id')), f);
-    const root = map.get(id);
-    if (!root) return res.status(404).json({ ok: false, message: 'Not found' });
+    const nodes = all.map((f: any) => ({
+      model: f,
+      id: String(f.getDataValue('id')),
+      parentId: f.getDataValue('parentId') ? String(f.getDataValue('parentId')) : null,
+    }));
+    const rootNode = nodes.find((n) => n.id === id);
+    if (!rootNode) return res.status(404).json({ ok: false, message: 'Not found' });
 
-    const out: any[] = [];
-    const stack: string[] = [id];
-    while (stack.length) {
-      const cur = stack.pop()!;
-      const item = map.get(cur);
-      if (!item) continue;
-      out.push(item);
-      for (const f of all) {
-        const pid = (f as any).getDataValue('parentId');
-        if (pid && String(pid) === cur) stack.push(String((f as any).getDataValue('id')));
-      }
-    }
+    // 带 visited 与深度上限的子树遍历，防止异常父链导致死循环
+    const out = [rootNode.model, ...collectSubtree(id, nodes).map((n) => n.model)];
 
     res.json({ ok: true, queued: out.length });
     enqueueFilesSync(req.user.id, out);

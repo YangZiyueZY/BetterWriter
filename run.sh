@@ -7,7 +7,66 @@ SERVER_BIN="$SERVER_DIR/dist/index.js"
 DEPLOY_SCRIPT="$SCRIPT_DIR/deploy.sh"
 SERVICE_NAME="betterwriter"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
-PID_FILE="/var/run/${SERVICE_NAME}.pid"
+
+# PID 文件放在当前用户可写目录（非 root 也能 start/stop），按 UID 隔离避免 root/普通用户互相覆盖。
+PID_DIR="${BETTERWRITER_PID_DIR:-}"
+if [[ -z "$PID_DIR" ]]; then
+  if [[ -n "${XDG_RUNTIME_DIR:-}" && -d "${XDG_RUNTIME_DIR}" && -w "${XDG_RUNTIME_DIR}" ]]; then
+    PID_DIR="$XDG_RUNTIME_DIR"
+  else
+    PID_DIR="/tmp"
+  fi
+fi
+PID_FILE="${PID_DIR}/${SERVICE_NAME}-$(id -u).pid"
+
+# 运行数据目录：与 server/src/lib/paths.ts 保持一致，优先 shell 环境，其次 server/.env，最后默认 server 目录。
+# 数据库默认仍是仓库根 database.sqlite（兼容已有数据），可通过 SQLITE_STORAGE_PATH 覆盖。
+read_env_file_value() {
+  local key="$1"
+  local file="$SERVER_DIR/.env"
+  [[ -f "$file" ]] || return 0
+  grep -E "^[[:space:]]*${key}=" "$file" 2>/dev/null | tail -n 1 | cut -d= -f2- | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'$//" || true
+}
+
+abs_server_path() {
+  local p="$1"
+  [[ -z "$p" ]] && return 0
+  if [[ "$p" == /* ]]; then
+    printf '%s' "$p"
+  else
+    printf '%s' "$SERVER_DIR/$p"
+  fi
+}
+
+RESOLVED_DATA_DIR="${BETTERWRITER_DATA_DIR:-${DATA_DIR:-}}"
+if [[ -z "$RESOLVED_DATA_DIR" ]]; then
+  RESOLVED_DATA_DIR="$(read_env_file_value DATA_DIR)"
+fi
+DATA_DIR="$(abs_server_path "${RESOLVED_DATA_DIR:-$SERVER_DIR}")"
+DATA_DIR="${DATA_DIR%/}"
+DATA_DIR="${DATA_DIR:-$SERVER_DIR}"
+
+RESOLVED_SQLITE_PATH="${SQLITE_STORAGE_PATH:-}"
+if [[ -z "$RESOLVED_SQLITE_PATH" ]]; then
+  RESOLVED_SQLITE_PATH="$(read_env_file_value SQLITE_STORAGE_PATH)"
+fi
+SQLITE_STORAGE_PATH="$(abs_server_path "${RESOLVED_SQLITE_PATH:-$SCRIPT_DIR/database.sqlite}")"
+
+RESOLVED_MIRROR_DIR="${MIRROR_BASE_DIR:-}"
+if [[ -z "$RESOLVED_MIRROR_DIR" ]]; then
+  RESOLVED_MIRROR_DIR="$(read_env_file_value MIRROR_BASE_DIR)"
+fi
+if [[ -n "$RESOLVED_MIRROR_DIR" ]]; then
+  MIRROR_BASE_DIR="$(abs_server_path "$RESOLVED_MIRROR_DIR")"
+elif [[ "$DATA_DIR" == "$SERVER_DIR" ]]; then
+  # 兼容历史默认镜像位置（cwd=server 时的 data/mirror）
+  MIRROR_BASE_DIR="$SERVER_DIR/data/mirror"
+else
+  MIRROR_BASE_DIR="$DATA_DIR/mirror"
+fi
+
+NODE_ENV="${NODE_ENV:-production}"
+LOG_FILE="${BETTERWRITER_LOG_FILE:-$SCRIPT_DIR/server.log}"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -64,6 +123,90 @@ is_service_active() {
   systemctl is-active "$SERVICE_NAME" &>/dev/null
 }
 
+ensure_pid_dir() {
+  if [[ ! -d "$PID_DIR" || ! -w "$PID_DIR" ]]; then
+    if [[ -n "${BETTERWRITER_PID_DIR:-}" ]]; then
+      log_error "BETTERWRITER_PID_DIR 不可写: $PID_DIR"
+      return 1
+    fi
+    PID_DIR="/tmp"
+    PID_FILE="${PID_DIR}/${SERVICE_NAME}-$(id -u).pid"
+  fi
+  if [[ ! -d "$PID_DIR" || ! -w "$PID_DIR" ]]; then
+    log_error "PID 目录不可写: $PID_DIR（可通过 BETTERWRITER_PID_DIR 指定可写目录）"
+    return 1
+  fi
+  return 0
+}
+
+prepare_runtime_env() {
+  export DATA_DIR SQLITE_STORAGE_PATH MIRROR_BASE_DIR NODE_ENV
+  if ! mkdir -p "$DATA_DIR" 2>/dev/null || [[ ! -w "$DATA_DIR" ]]; then
+    log_error "数据目录不可写: $DATA_DIR"
+    echo "  请设置 BETTERWRITER_DATA_DIR 或 server/.env 的 DATA_DIR 到当前用户可写目录（如 ~/.local/share/betterwriter）。"
+    return 1
+  fi
+  local sqlite_dir
+  sqlite_dir="$(dirname "$SQLITE_STORAGE_PATH")"
+  if ! mkdir -p "$sqlite_dir" 2>/dev/null || [[ ! -w "$sqlite_dir" ]]; then
+    log_error "数据库目录不可写: $sqlite_dir"
+    echo "  请设置 SQLITE_STORAGE_PATH 到当前用户可写目录。"
+    return 1
+  fi
+  if ! mkdir -p "$MIRROR_BASE_DIR" 2>/dev/null || [[ ! -w "$MIRROR_BASE_DIR" ]]; then
+    log_error "镜像目录不可写: $MIRROR_BASE_DIR"
+    echo "  请设置 MIRROR_BASE_DIR（或 DATA_DIR）到当前用户可写目录。"
+    return 1
+  fi
+  return 0
+}
+
+# 启动后台进程并写 PID；任何一步失败都会清理已拉起的进程并返回非 0，避免留下孤儿进程。
+launch_server() {
+  if ! ensure_pid_dir; then return 1; fi
+  if ! prepare_runtime_env; then return 1; fi
+
+  if ! { touch "$LOG_FILE" 2>/dev/null && [[ -w "$LOG_FILE" ]]; }; then
+    local fallback_dir="${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}/betterwriter"
+    if mkdir -p "$fallback_dir" 2>/dev/null && touch "$fallback_dir/server.log" 2>/dev/null; then
+      LOG_FILE="$fallback_dir/server.log"
+    else
+      LOG_FILE="/tmp/${SERVICE_NAME}-server-$(id -u).log"
+      if ! touch "$LOG_FILE" 2>/dev/null; then
+        log_error "无法写入日志文件: $LOG_FILE"
+        return 1
+      fi
+    fi
+    log_warn "原日志路径不可写，已改用: $LOG_FILE"
+  fi
+
+  (
+    cd "$SERVER_DIR" || exit 1
+    exec nohup node dist/index.js >> "$LOG_FILE" 2>&1
+  ) &
+  local new_pid=$!
+
+  if ! printf '%s\n' "$new_pid" > "$PID_FILE" 2>/dev/null; then
+    log_error "无法写入 PID 文件: $PID_FILE"
+    kill "$new_pid" 2>/dev/null || true
+    wait "$new_pid" 2>/dev/null || true
+    rm -f "$PID_FILE" 2>/dev/null || true
+    return 1
+  fi
+
+  sleep 1
+  if is_running; then
+    return 0
+  fi
+
+  log_error "服务器启动失败（PID: $new_pid），请查看日志: $LOG_FILE"
+  tail -n 5 "$LOG_FILE" 2>/dev/null || true
+  kill "$new_pid" 2>/dev/null || true
+  wait "$new_pid" 2>/dev/null || true
+  rm -f "$PID_FILE" 2>/dev/null || true
+  return 1
+}
+
 show_url() {
   local lan_ip=""
   if command -v hostname >/dev/null 2>&1; then
@@ -112,17 +255,11 @@ do_start() {
   fi
 
   log_info "正在启动 BetterWriter 服务器..."
-  cd "$SERVER_DIR"
-  nohup node dist/index.js >> "$SCRIPT_DIR/server.log" 2>&1 &
-  echo $! > "$PID_FILE"
-  sleep 1
-
-  if is_running; then
+  if launch_server; then
     log_success "服务器已启动 (PID: $(get_pid))"
     show_url
   else
-    log_error "服务器启动失败，请查看 server.log 日志"
-    rm -f "$PID_FILE"
+    log_error "服务器启动失败，请查看日志: $LOG_FILE"
   fi
 
   read -p "按回车键返回菜单..."
@@ -135,7 +272,7 @@ do_stop() {
 
   if ! is_running; then
     log_warn "服务器未在运行"
-    rm -f "$PID_FILE"
+    rm -f "$PID_FILE" 2>/dev/null || true
     read -p "按回车键返回菜单..."
     return
   fi
@@ -156,7 +293,7 @@ do_stop() {
     kill -9 "$pid" 2>/dev/null || true
   fi
 
-  rm -f "$PID_FILE"
+  rm -f "$PID_FILE" 2>/dev/null || true
   log_success "服务器已停止"
   read -p "按回车键返回菜单..."
 }
@@ -176,7 +313,7 @@ do_restart() {
 
 do_stop_silent() {
   if ! is_running; then
-    rm -f "$PID_FILE"
+    rm -f "$PID_FILE" 2>/dev/null || true
     return
   fi
 
@@ -194,7 +331,7 @@ do_stop_silent() {
     kill -9 "$pid" 2>/dev/null || true
   fi
 
-  rm -f "$PID_FILE"
+  rm -f "$PID_FILE" 2>/dev/null || true
 }
 
 do_start_silent() {
@@ -204,17 +341,11 @@ do_start_silent() {
     return 0
   fi
 
-  cd "$SERVER_DIR"
-  nohup node dist/index.js >> "$SCRIPT_DIR/server.log" 2>&1 &
-  echo $! > "$PID_FILE"
-  sleep 1
-
-  if is_running; then
+  if launch_server; then
     log_success "服务器已启动 (PID: $(get_pid))"
     show_url
   else
-    log_error "服务器启动失败"
-    rm -f "$PID_FILE"
+    log_error "服务器启动失败，请查看日志: $LOG_FILE"
     return 1
   fi
 }
@@ -265,6 +396,29 @@ do_install_service() {
   local user="${SUDO_USER:-$USER}"
   local group
   group=$(id -gn "$user" 2>/dev/null || echo "$user")
+  local node_bin
+  node_bin="$(command -v node 2>/dev/null || echo /usr/bin/node)"
+
+  local data_dir="$DATA_DIR"
+  local sqlite_dir mirror_dir
+  sqlite_dir="$(dirname "$SQLITE_STORAGE_PATH")"
+  mirror_dir="$MIRROR_BASE_DIR"
+  if ! mkdir -p "$data_dir" "$sqlite_dir" "$mirror_dir" 2>/dev/null; then
+    log_error "无法创建数据目录: $data_dir / $sqlite_dir / $mirror_dir"
+    read -p "按回车键返回菜单..."
+    return 1
+  fi
+
+  # systemd 的 ProtectSystem=strict 下只有 ReadWritePaths 可写：需覆盖服务目录、DATA_DIR、数据库目录与镜像目录。
+  local read_write_paths=""
+  local rw_candidate
+  for rw_candidate in "$SERVER_DIR" "$data_dir" "$sqlite_dir" "$mirror_dir"; do
+    [[ -n "$rw_candidate" ]] || continue
+    case " $read_write_paths " in
+      *" $rw_candidate "*) ;;
+      *) read_write_paths="${read_write_paths:+$read_write_paths }$rw_candidate" ;;
+    esac
+  done
 
   cat > "$SERVICE_FILE" << EOF
 [Unit]
@@ -276,7 +430,11 @@ Type=simple
 User=${user}
 Group=${group}
 WorkingDirectory=${SERVER_DIR}
-ExecStart=/usr/bin/node ${SERVER_DIR}/dist/index.js
+ExecStart=${node_bin} ${SERVER_DIR}/dist/index.js
+Environment="NODE_ENV=${NODE_ENV}"
+Environment="DATA_DIR=${data_dir}"
+Environment="SQLITE_STORAGE_PATH=${SQLITE_STORAGE_PATH}"
+Environment="MIRROR_BASE_DIR=${mirror_dir}"
 Restart=on-failure
 RestartSec=5
 StandardOutput=journal
@@ -287,7 +445,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=true
-ReadWritePaths=${SERVER_DIR}
+ReadWritePaths=${read_write_paths}
 
 [Install]
 WantedBy=multi-user.target
@@ -369,9 +527,9 @@ do_view_logs() {
   if is_service_installed; then
     echo "显示 systemd 日志 (Ctrl+C 退出)..."
     journalctl -u "$SERVICE_NAME" -f --no-pager -n 50
-  elif [[ -f "$SCRIPT_DIR/server.log" ]]; then
-    echo "显示 server.log (Ctrl+C 退出)..."
-    tail -f "$SCRIPT_DIR/server.log"
+  elif [[ -f "$LOG_FILE" ]]; then
+    echo "显示日志: $LOG_FILE (Ctrl+C 退出)..."
+    tail -f "$LOG_FILE"
   else
     log_error "暂无日志"
     read -p "按回车键返回菜单..."
@@ -429,14 +587,15 @@ show_menu() {
 
 main() {
   if [[ "${1:-}" != "" ]]; then
+    local rc=0
     case "$1" in
-      start) do_start_silent ;;
-      stop) do_stop_silent ;;
-      restart) do_stop_silent; sleep 1; do_start_silent ;;
-      status) do_status ;;
-      install) do_install_service ;;
-      uninstall) do_uninstall_service ;;
-      logs) do_view_logs ;;
+      start) do_start_silent || rc=$? ;;
+      stop) do_stop_silent || rc=$? ;;
+      restart) do_stop_silent || true; sleep 1; do_start_silent || rc=$? ;;
+      status) do_status || rc=$? ;;
+      install) do_install_service || rc=$? ;;
+      uninstall) do_uninstall_service || rc=$? ;;
+      logs) do_view_logs || rc=$? ;;
       help|-h|--help)
         cat << 'EOF'
 BetterWriter 服务器控制脚本
@@ -462,8 +621,8 @@ EOF
         echo "运行 './run.sh help' 查看用法"
         exit 1
         ;;
-    esac
-    exit 0
+      esac
+    exit "$rc"
   fi
 
   while true; do

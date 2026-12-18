@@ -9,6 +9,8 @@ import DeviceAudit from '../models/DeviceAudit';
 import { authenticateToken } from '../middleware/authenticateToken';
 import { syncAvatarToCloud } from '../services/cloudSync';
 import { ENABLE_MOBILE } from '../config';
+import { getUploadsDir, toPublicAvatarUrl, toStoredAvatarUrl, UPLOAD_URL_PREFIX } from '../lib/paths';
+import { ALLOWED_IMAGE_EXTS, ALLOWED_MIME_TYPES, KIND_TO_EXT, validateImageBuffer } from '../lib/imageMagic';
 import bcrypt from 'bcryptjs';
 import { Op } from 'sequelize';
 import { randomUUID } from 'crypto';
@@ -41,33 +43,19 @@ const writeDeviceAudit = async (userId: number, action: string, targetDeviceSess
   });
 };
 
-// 配置 multer 存储
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const uploadDir = path.join(__dirname, '../../uploads/avatars');
-    if (!fs.existsSync(uploadDir)) {
-      fs.mkdirSync(uploadDir, { recursive: true });
-    }
-    cb(null, uploadDir);
-  },
-  filename: (req: any, file, cb) => {
-    const userId = req.user.id;
-    const ext = path.extname(file.originalname).toLowerCase();
-    cb(null, `${userId}${ext}`);
-  },
-});
-
+// 头像上传使用内存存储（5MB），校验魔数后异步落盘，避免同步读文件
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
   fileFilter: (req, file, cb) => {
-    const allowedTypes = /jpeg|jpg|png|gif|webp/;
-    const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
-    const mimetype = allowedTypes.test(file.mimetype);
-    if (extname && mimetype) {
-      return cb(null, true);
-    }
-    cb(new Error('Only image files are allowed!'));
+    const ext = path.extname(file.originalname).toLowerCase().replace(/^\./, '');
+    const extOk = (ALLOWED_IMAGE_EXTS as readonly string[]).includes(ext);
+    const mimeOk = ALLOWED_MIME_TYPES.has(String(file.mimetype || '').toLowerCase());
+    if (extOk && mimeOk) return cb(null, true);
+    const err: any = new Error('Only image files are allowed');
+    err.status = 400;
+    err.code = 'INVALID_FILE_TYPE';
+    cb(err);
   },
 });
 
@@ -82,25 +70,32 @@ router.post('/avatar', authenticateToken, upload.single('avatar'), async (req: a
     const user = await User.findByPk(userId);
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    // 构建相对 URL
-    const filename = req.file.filename;
-    const avatarUrl = `/uploads/avatars/${filename}`;
-
-    // 更新用户头像字段
-    user.avatar = avatarUrl;
-    await user.save();
-
-    // 触发云同步
-    try {
-        const fileContent = fs.readFileSync(req.file.path);
-        const ext = path.extname(filename).substring(1); // 去掉点
-        await syncAvatarToCloud(userId, fileContent, ext);
-    } catch (syncError) {
-        console.error('Avatar cloud sync failed:', syncError);
-        // 不阻断主流程
+    const ext = path.extname(req.file.originalname).toLowerCase().replace(/^\./, '');
+    const buf = req.file.buffer as Buffer;
+    const check = validateImageBuffer(buf, ext);
+    if (!check.ok) {
+      return res.status(400).json({ error: 'Invalid image content', code: 'INVALID_IMAGE_CONTENT' });
     }
 
-    res.json({ message: 'Avatar uploaded successfully', avatar: avatarUrl });
+    // 以真实图片类型选择落盘扩展名
+    const canonicalExt = KIND_TO_EXT[check.kind];
+    const filename = `${userId}.${canonicalExt}`;
+    const avatarsDir = path.join(getUploadsDir(), 'avatars');
+    await fs.promises.mkdir(avatarsDir, { recursive: true });
+    await fs.promises.writeFile(path.join(avatarsDir, filename), buf);
+
+    // 数据库保存规范相对路径；返回给前端时按 PUBLIC_BASE_URL 生成绝对地址（未配置则同源 /api/uploads/...）。
+    const storedAvatarUrl = `${UPLOAD_URL_PREFIX}/avatars/${filename}`;
+    user.avatar = storedAvatarUrl;
+    await user.save();
+
+    try {
+      await syncAvatarToCloud(userId, buf, canonicalExt);
+    } catch (syncError: any) {
+      console.error('Avatar cloud sync failed:', syncError?.message || syncError);
+    }
+
+    res.json({ message: 'Avatar uploaded successfully', avatar: toPublicAvatarUrl(storedAvatarUrl) });
   } catch (error) {
     console.error('Upload avatar error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -115,11 +110,19 @@ router.put('/profile', authenticateToken, async (req: any, res) => {
     if (!user) return res.status(404).json({ error: 'User not found' });
 
     if (avatar !== undefined) {
-      user.avatar = avatar;
+      user.avatar = toStoredAvatarUrl(avatar) ?? null;
     }
 
     await user.save();
-    res.json({ message: 'Profile updated successfully', user: { id: user.id, username: user.username, avatar: user.avatar } });
+    res.json({
+      message: 'Profile updated successfully',
+      user: {
+        id: user.id,
+        username: user.username,
+        avatar: toPublicAvatarUrl(user.avatar),
+        role: (user as any).role === 'admin' ? 'admin' : 'user',
+      },
+    });
   } catch (error) {
     console.error('Update profile error:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -132,7 +135,12 @@ router.get('/profile', authenticateToken, async (req: any, res) => {
       const user = await User.findByPk(req.user.id);
       if (!user) return res.status(404).json({ error: 'User not found' });
   
-      const payload: any = { id: user.id, username: user.username, avatar: user.avatar };
+      const payload: any = {
+        id: user.id,
+        username: user.username,
+        avatar: toPublicAvatarUrl(user.avatar),
+        role: (user as any).role === 'admin' ? 'admin' : 'user',
+      };
       if (ENABLE_MOBILE) {
         payload.mobileKey = user.mobileKey;
       }

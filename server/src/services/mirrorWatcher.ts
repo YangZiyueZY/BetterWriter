@@ -3,27 +3,11 @@ import fs from 'fs/promises';
 import path from 'path';
 import crypto from 'crypto';
 import File from '../models/File';
-import { getLocalMirrorBaseDir, mirrorUpsert, mirrorDeleteRelative } from './localMirror';
-import { syncDeleteRelativeFromCloud, syncUpsertToCloud } from './cloudSync';
+import { getLocalMirrorBaseDir } from './localMirror';
+import { enqueueFileUpsert, enqueuePathDeletes } from './syncQueue';
 import { sanitizeSegment } from './syncPaths';
 
 const isNotesFile = (p: string) => p.endsWith('.md') || p.endsWith('.txt');
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-const withRetry = async (fn: () => Promise<void>) => {
-  let lastErr: any;
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    try {
-      await fn();
-      return;
-    } catch (e: any) {
-      lastErr = e;
-      if (attempt < 3) await sleep(30_000);
-    }
-  }
-  throw lastErr;
-};
 
 const ensureFolderPath = async (userId: number, segments: string[]) => {
   let parentId: string | null = null;
@@ -102,10 +86,7 @@ const upsertFromDisk = async (absPath: string) => {
           format: ext,
           updatedAt: now,
         } as any);
-        await withRetry(async () => {
-          await mirrorUpsert(userId, conflict);
-          await syncUpsertToCloud(userId, conflict);
-        }).catch(() => undefined);
+        enqueueFileUpsert(userId, conflict);
         return;
       }
       existing.setDataValue('name', name);
@@ -114,10 +95,7 @@ const upsertFromDisk = async (absPath: string) => {
       existing.setDataValue('content', content);
       existing.setDataValue('updatedAt', Date.now());
       await existing.save();
-      await withRetry(async () => {
-        await mirrorUpsert(userId, existing);
-        await syncUpsertToCloud(userId, existing);
-      });
+      enqueueFileUpsert(userId, existing);
       return;
     }
   }
@@ -133,10 +111,7 @@ const upsertFromDisk = async (absPath: string) => {
     format: ext,
     updatedAt: Date.now(),
   } as any);
-  await withRetry(async () => {
-    await mirrorUpsert(userId, created);
-    await syncUpsertToCloud(userId, created);
-  });
+  enqueueFileUpsert(userId, created);
 };
 
 const deleteFromDisk = async (absPath: string) => {
@@ -149,19 +124,18 @@ const deleteFromDisk = async (absPath: string) => {
   const relParts = parts.slice(1);
   const relPosix = relParts.join('/').replace(/\\/g, '/');
   const metaPath = `${absPath}.bwmeta.json`;
+  let destroyedId: string | null = null;
   try {
     const metaRaw = await fs.readFile(metaPath, 'utf8');
     const meta = JSON.parse(metaRaw);
     const id = meta?.id ? String(meta.id) : null;
     if (id) {
       await File.destroy({ where: { id, userId } }).catch(() => undefined);
+      destroyedId = id;
     }
   } catch {
   }
-  await withRetry(async () => {
-    await mirrorDeleteRelative(userId, relPosix);
-    await syncDeleteRelativeFromCloud(userId, relPosix);
-  }).catch(() => undefined);
+  enqueuePathDeletes(userId, { rels: [relPosix], legacyIds: destroyedId ? [destroyedId] : [] });
 };
 
 export const startMirrorWatcher = () => {

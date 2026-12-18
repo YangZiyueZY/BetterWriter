@@ -1,1 +1,2 @@
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0deploy.ps1"
+@echo off
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0deploy.ps1" %*

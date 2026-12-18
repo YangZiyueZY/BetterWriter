@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useStore } from '../store/useStore';
-import { User, Lock, Loader2, ArrowRight, CheckCircle } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { User, Lock, Eye, EyeOff, ArrowRight, CheckCircle2, Monitor, Info } from 'lucide-react';
 import api from '../services/api';
-import { PasswordInput } from './PasswordInput';
 import { v4 as uuidv4 } from 'uuid';
+import {
+  Banner, Button, Dialog, DialogContent, Field, IconButton, Input,
+} from './ui';
 
 const getDeviceKey = (): string => {
   try {
@@ -33,7 +34,7 @@ const getDeviceInfo = () => {
     else if (lower.includes('iphone') || lower.includes('ipad') || lower.includes('ios')) osInfo = 'iOS';
     else if (lower.includes('linux')) osInfo = 'Linux';
   }
-  const deviceName = `${deviceType === 'desktop' ? '电脑' : deviceType === 'tablet' ? '平板' : '手机'} (${osInfo || 'Unknown'})`;
+  const deviceName = (deviceType === 'desktop' ? '电脑' : deviceType === 'tablet' ? '平板' : '手机') + ' (' + (osInfo || 'Unknown') + ')';
   return {
     deviceKey: getDeviceKey(),
     deviceType,
@@ -43,6 +44,12 @@ const getDeviceInfo = () => {
   };
 };
 
+const AUTH_TABS: Array<{ value: 'login' | 'register'; label: string }> = [
+  { value: 'login', label: '登录' },
+  { value: 'register', label: '注册' },
+];
+
+/** 纸墨登录页：左侧品牌手稿区 + 右侧 360px 表单列；移动端折叠为顶部品牌条 + 单列。 */
 export const LoginScreen: React.FC = () => {
   const { login, fetchFiles } = useStore();
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
@@ -51,6 +58,17 @@ export const LoginScreen: React.FC = () => {
   const [authError, setAuthError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [deviceInfo] = useState(() => getDeviceInfo());
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const switchMode = (mode: 'login' | 'register') => {
+    setAuthMode(mode);
+    setAuthError('');
+    setUsername('');
+    setPassword('');
+    setShowPassword(false);
+  };
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,10 +79,10 @@ export const LoginScreen: React.FC = () => {
       const endpoint = authMode === 'login' ? '/auth/login' : '/auth/register';
       const payload: any = { username: username.trim(), password };
       if (authMode === 'login') {
-        Object.assign(payload, getDeviceInfo());
+        Object.assign(payload, deviceInfo);
       }
       const res = await api.post(endpoint, payload);
-      
+
       if (authMode === 'login') {
           // Success: Store updates will trigger App re-render to main screen
           login(res.data.user, res.data.token);
@@ -81,12 +99,12 @@ export const LoginScreen: React.FC = () => {
       if (code === 'IP_BANNED') {
         const retryAfterSec = Number(err.response?.data?.retryAfterSec);
         const sec = Number.isFinite(retryAfterSec) ? retryAfterSec : 0;
-        setAuthError(sec > 0 ? `当前IP登录失败次数过多，请在 ${sec} 秒后重试` : '当前IP登录失败次数过多，请稍后重试');
+        setAuthError(sec > 0 ? '当前IP登录失败次数过多，请在 ' + sec + ' 秒后重试' : '当前IP登录失败次数过多，请稍后重试');
       } else if (code === 'ACCOUNT_DISABLED') {
         setAuthError('账号已被禁用，请联系管理员');
       } else if (code === 'DEVICE_LIMIT') {
         const limit = Number(err.response?.data?.limit);
-        setAuthError(Number.isFinite(limit) ? `该账号同时在线设备数量已达上限（${limit} 台），请先在设备管理中移除旧设备` : '该账号同时在线设备数量已达上限，请先移除旧设备');
+        setAuthError(Number.isFinite(limit) ? '该账号同时在线设备数量已达上限（' + limit + ' 台），请先在设备管理中移除旧设备' : '该账号同时在线设备数量已达上限，请先移除旧设备');
       } else if (code === 'DEVICE_INFO_MISSING') {
         setAuthError('设备信息获取失败，请刷新页面后重试');
       } else {
@@ -97,172 +115,237 @@ export const LoginScreen: React.FC = () => {
     }
   };
 
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, current: 'login' | 'register') => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    let nextIndex = current === 'login' ? 0 : 1;
+    if (e.key === 'Home') nextIndex = 0;
+    else if (e.key === 'End') nextIndex = 1;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') nextIndex = current === 'login' ? 1 : 0;
+    const next = AUTH_TABS[nextIndex];
+    if (next) {
+      switchMode(next.value);
+      tabRefs.current[nextIndex]?.focus();
+    }
+  };
+
+  const title = authMode === 'login' ? '欢迎回来' : '创建账号';
+  const subtitle = authMode === 'login' ? '登录后继续你的写作。' : '开始更好的写作环境。';
+
   return (
-    <div className="flex min-h-screen w-full items-center justify-center bg-slate-50 dark:bg-slate-950 p-4 transition-colors duration-500 relative overflow-hidden">
-        {/* Ambient Background */}
-        <div className="absolute inset-0 z-0 pointer-events-none">
-            <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-blue-500/20 rounded-full blur-[100px] animate-pulse-slow" />
-            <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-purple-500/20 rounded-full blur-[100px] animate-pulse-slow delay-1000" />
+    <div className="grid min-h-screen w-full grid-cols-1 bg-paper font-ui text-ink md:grid-cols-[1.22fr_1fr]">
+      {/* Left: brand & manuscript */}
+      <div className="paper-texture relative hidden flex-col justify-between overflow-hidden border-r border-line bg-paper px-14 pb-8 pt-10 md:flex">
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{ background: 'linear-gradient(180deg, transparent 35%, var(--paper-bg) 96%)' }}
+          aria-hidden="true"
+        />
+        <div className="relative z-10 flex items-center gap-2.5">
+          <span
+            className="grid h-7 w-7 place-items-center rounded-[3px] bg-accent font-serif text-sm font-bold text-accent-ink"
+            aria-hidden="true"
+          >
+            墨
+          </span>
+          <div>
+            <div className="text-[15px] font-semibold tracking-[.01em] text-ink">BetterWriter</div>
+            <div className="mt-px text-[11px] tracking-[.12em] text-ink-3">纸墨 · PAPER &amp; INK</div>
+          </div>
         </div>
 
-        <motion.div 
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6, ease: "easeOut" }}
-            className="w-full max-w-md z-10"
-        >
-            <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl rounded-3xl shadow-2xl border border-slate-200/50 dark:border-slate-800/50 overflow-hidden">
-                <div className="p-8 md:p-10">
-                    <div className="text-center mb-8">
-                        <motion.div 
-                            initial={{ scale: 0.8, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1 }}
-                            transition={{ delay: 0.2, type: "spring" }}
-                            className="inline-flex h-20 w-20 items-center justify-center mb-6"
-                        >
-                            <img src="/favicon.svg" alt="Logo" className="w-full h-full object-contain drop-shadow-xl" />
-                        </motion.div>
-                        <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight mb-2">
-                            {authMode === 'login' ? '欢迎回来' : '创建账号'}
-                        </h1>
-                        <p className="text-slate-500 dark:text-slate-400 text-sm">
-                            {authMode === 'login' ? '登录以继续您的写作之旅' : '开始体验更好的写作环境'}
-                        </p>
-                    </div>
-
-                    <form onSubmit={handleAuth} className="space-y-5">
-                        <AnimatePresence mode="wait">
-                            {authError && (
-                                <motion.div 
-                                    initial={{ opacity: 0, height: 0 }}
-                                    animate={{ opacity: 1, height: 'auto' }}
-                                    exit={{ opacity: 0, height: 0 }}
-                                    className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-900/50 rounded-xl p-3 flex items-center gap-3 text-sm text-red-600 dark:text-red-300"
-                                >
-                                    <div className="h-1.5 w-1.5 rounded-full bg-red-500 shrink-0" />
-                                    {authError}
-                                </motion.div>
-                            )}
-                        </AnimatePresence>
-
-                        <div className="space-y-4">
-                            <div className="space-y-1.5">
-                                <label className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider ml-1">用户名</label>
-                                <div className="relative group">
-                                    <input 
-                                        type="text" 
-                                        value={username}
-                                        onChange={(e) => setUsername(e.target.value)}
-                                        className="w-full px-4 py-3.5 pl-11 bg-slate-50 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 transition-all shadow-sm group-hover:bg-white dark:group-hover:bg-slate-950"
-                                        placeholder="请输入用户名"
-                                        required
-                                    />
-                                    <User className="absolute left-3.5 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400 group-focus-within:text-blue-500 transition-colors" />
-                                </div>
-                            </div>
-
-                            <div className="space-y-1.5">
-                                <label className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider ml-1">密码</label>
-                                <PasswordInput
-                                  value={password}
-                                  onChange={setPassword}
-                                  placeholder="请输入密码"
-                                  required
-                                  autoComplete={authMode === 'login' ? 'current-password' : 'new-password'}
-                                  leftIcon={<Lock className="h-5 w-5 text-slate-400 group-focus-within:text-blue-500 transition-colors" />}
-                                  className="relative group"
-                                  inputClassName="px-4 py-3.5 pl-11 pr-11 bg-slate-50 dark:bg-slate-950/50 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 focus:ring-blue-500/50 group-hover:bg-white dark:group-hover:bg-slate-950"
-                                />
-                            </div>
-                        </div>
-
-                        <button 
-                            type="submit" 
-                            disabled={isLoading}
-                            className="w-full py-3.5 bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 text-white rounded-xl font-bold shadow-lg hover:shadow-xl active:scale-[0.98] transition-all disabled:opacity-70 disabled:cursor-not-allowed flex items-center justify-center gap-2 mt-2"
-                        >
-                            {isLoading ? (
-                                <>
-                                    <Loader2 className="h-5 w-5 animate-spin" />
-                                    <span>处理中...</span>
-                                </>
-                            ) : (
-                                <>
-                                    <span>{authMode === 'login' ? '登 录' : '注 册'}</span>
-                                    <ArrowRight className="h-4 w-4 opacity-50" />
-                                </>
-                            )}
-                        </button>
-                    </form>
-
-                    <div className="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800 text-center">
-                        <p className="text-sm text-slate-500 dark:text-slate-400">
-                            {authMode === 'login' ? '还没有账号？' : '已有账号？'}
-                            <button 
-                                onClick={() => {
-                                    setAuthMode(authMode === 'login' ? 'register' : 'login');
-                                    setAuthError('');
-                                    setUsername('');
-                                    setPassword('');
-                                }}
-                                className="ml-1.5 font-bold text-blue-600 dark:text-blue-400 hover:underline hover:text-blue-700 dark:hover:text-blue-300 transition-colors focus:outline-none"
-                            >
-                                {authMode === 'login' ? '立即注册' : '直接登录'}
-                            </button>
-                        </p>
-                    </div>
-                </div>
-            </div>
-            
-            <p className="text-center mt-8 text-xs text-slate-400 dark:text-slate-500">
-                &copy; 2026 BetterWriter. All rights reserved.
+        <div className="relative z-10 max-w-[640px] py-4 pl-11">
+          <div className="relative">
+            <span className="absolute -left-7 bottom-1 top-1 w-px bg-accent opacity-50" aria-hidden="true" />
+            <div className="mb-[18px] text-[11px] tracking-[.2em] text-ink-3">卷首 · 二〇二六 · 冬</div>
+            <h1 className="m-0 mb-5 font-serif text-[64px] font-bold leading-[1.18] tracking-[.02em] text-ink">
+              把心安放在
+              <br />
+              纸上。
+            </h1>
+            <p className="m-0 mb-[26px] font-serif text-base leading-[1.95] text-ink-2">
+              一支笔，一页纸，一段不被打扰的时间。
+              <br />
+              BetterWriter 是一张安静的书桌，也是一个可靠的文稿柜。
             </p>
-        </motion.div>
+            <div className="mb-5 h-px w-16 bg-ink-3 opacity-55" aria-hidden="true" />
+            <p className="m-0 mb-[22px] text-justify font-serif text-[15px] leading-[1.95] text-ink-2">
+              <span className="float-left mr-2 mt-1 font-serif text-[44px] font-bold leading-none text-accent">写</span>
+              作不是把字堆满页面，而是把想清楚的事，一行一行地放下来。这里的每一处留白，都在替注意力让路：暖色的纸、克制的墨、唯一的一点朱砂，只留给正在发生的事。
+            </p>
+            <div className="text-[11.5px] tracking-[.1em] text-ink-3">本地优先 · 云端同步 · MARKDOWN · 自托管</div>
+          </div>
+        </div>
 
-        {/* Success Modal */}
-        <AnimatePresence>
-            {showSuccessModal && (
-                <motion.div
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4"
+        <div className="relative z-10 text-xs text-ink-3">© 2026 BetterWriter · 好好写字，安静归档。</div>
+      </div>
+
+      {/* Right: form */}
+      <div className="flex items-center justify-center bg-surface px-6 py-10 md:px-12">
+        <div className="w-full max-w-[360px]">
+          <div className="mb-8 flex items-center gap-2.5 md:hidden">
+            <span
+              className="grid h-7 w-7 place-items-center rounded-[3px] bg-accent font-serif text-sm font-bold text-accent-ink"
+              aria-hidden="true"
+            >
+              墨
+            </span>
+            <div>
+              <div className="text-[15px] font-semibold tracking-[.01em] text-ink">BetterWriter</div>
+              <div className="mt-px text-[11px] tracking-[.12em] text-ink-3">纸墨 · PAPER &amp; INK</div>
+            </div>
+          </div>
+
+          <div role="tablist" aria-label="登录或注册" className="mb-7 flex gap-5 border-b border-line">
+            {AUTH_TABS.map((tab, index) => {
+              const active = authMode === tab.value;
+              return (
+                <button
+                  key={tab.value}
+                  ref={(node) => {
+                    tabRefs.current[index] = node;
+                  }}
+                  type="button"
+                  role="tab"
+                  id={'login-tab-' + tab.value}
+                  aria-selected={active}
+                  aria-controls="login-panel"
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => switchMode(tab.value)}
+                  onKeyDown={(e) => handleTabKeyDown(e, tab.value)}
+                  className={
+                    active
+                      ? '-mb-px border-b-2 border-accent pb-2.5 text-sm font-semibold text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2'
+                      : '-mb-px border-b-2 border-transparent pb-2.5 text-sm font-medium text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2'
+                  }
                 >
-                    <motion.div
-                        initial={{ scale: 0.9, opacity: 0, y: 20 }}
-                        animate={{ scale: 1, opacity: 1, y: 0 }}
-                        exit={{ scale: 0.95, opacity: 0, y: 10 }}
-                        className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl p-6 max-w-sm w-full border border-slate-200 dark:border-slate-800 text-center relative overflow-hidden"
-                    >
-                        {/* Decorative background glow */}
-                        <div className="absolute top-[-50%] left-[-50%] w-[200%] h-[200%] bg-green-500/5 rounded-full blur-[80px] pointer-events-none" />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
 
-                        <div className="relative z-10">
-                            <div className="mx-auto w-16 h-16 bg-green-100 dark:bg-green-900/30 rounded-full flex items-center justify-center mb-5 ring-8 ring-green-50 dark:ring-green-900/10">
-                                <CheckCircle className="w-8 h-8 text-green-600 dark:text-green-400" />
-                            </div>
-                            
-                            <h3 className="text-xl font-bold text-slate-900 dark:text-white mb-2">
-                                注册成功！
-                            </h3>
-                            
-                            <p className="text-slate-500 dark:text-slate-400 mb-8 leading-relaxed text-sm">
-                                您的账号已创建完成。<br/>
-                                现在可以使用新账号登录 BetterWriter。
-                            </p>
-                            
-                            <button
-                                onClick={() => setShowSuccessModal(false)}
-                                className="w-full py-3.5 bg-slate-900 dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 text-white rounded-xl font-bold shadow-lg shadow-slate-200 dark:shadow-blue-900/20 active:scale-[0.98] transition-all flex items-center justify-center gap-2"
-                            >
-                                <span>立即登录</span>
-                                <ArrowRight className="w-4 h-4 opacity-60" />
-                            </button>
-                        </div>
-                    </motion.div>
-                </motion.div>
-            )}
-        </AnimatePresence>
+          <div
+            id="login-panel"
+            role="tabpanel"
+            aria-labelledby={'login-tab-' + authMode}
+          >
+            <h2 className="m-0 mb-1.5 text-[26px] font-bold leading-[1.3] tracking-[.01em] text-ink">{title}</h2>
+            <p className="m-0 mb-6 text-sm text-ink-2">{subtitle}</p>
+
+            <form onSubmit={handleAuth} className="flex flex-col gap-4">
+              {authError ? (
+                <Banner tone="danger" title="登录失败">
+                  {authError}
+                </Banner>
+              ) : null}
+
+              <Field label="用户名">
+                <Input
+                  id="login-username"
+                  name="username"
+                  type="text"
+                  size="lg"
+                  leadingIcon={<User aria-hidden="true" />}
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="请输入用户名"
+                  autoComplete="username"
+                  required
+                  data-testid="login-username"
+                />
+              </Field>
+
+              <Field label="密码" id="login-password">
+                {(control) => (
+                  <span className="relative block">
+                    <Input
+                      {...control}
+                      name="password"
+                      type={showPassword ? 'text' : 'password'}
+                      size="lg"
+                      leadingIcon={<Lock aria-hidden="true" />}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="请输入密码"
+                      autoComplete={authMode === 'login' ? 'current-password' : 'new-password'}
+                      required
+                      className="pr-11"
+                      data-testid="password-input"
+                    />
+                    <IconButton
+                      type="button"
+                      size="md"
+                      aria-label={showPassword ? '隐藏密码' : '显示密码'}
+                      aria-pressed={showPassword}
+                      data-testid="password-toggle"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 text-ink-3 hover:text-ink"
+                    >
+                      {showPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+                    </IconButton>
+                  </span>
+                )}
+              </Field>
+
+              <div className="-mt-1 flex items-center gap-1.5 text-xs text-ink-3">
+                <Monitor className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>本设备将登记为「{deviceInfo.deviceName}」</span>
+              </div>
+
+              <Button type="submit" variant="primary" size="lg" block loading={isLoading}>
+                {isLoading ? (authMode === 'login' ? '登录中…' : '注册中…') : (authMode === 'login' ? '登 录' : '注 册')}
+                {!isLoading ? <ArrowRight className="h-4 w-4" aria-hidden="true" /> : null}
+              </Button>
+            </form>
+
+            <div className="my-[18px] flex items-center gap-2.5 text-xs text-ink-3" aria-hidden="true">
+              <span className="h-px flex-1 bg-line" />
+              <span>或</span>
+              <span className="h-px flex-1 bg-line" />
+            </div>
+
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              block
+              onClick={() => switchMode(authMode === 'login' ? 'register' : 'login')}
+            >
+              {authMode === 'login' ? '创建新账号' : '已有账号，直接登录'}
+            </Button>
+
+            <p className="m-0 mt-5 flex items-start gap-2 border-t border-line pt-4 text-xs leading-[1.65] text-ink-3">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>同一账号同时在线的设备数量有限；达到上限时，请到「设置 → 设备管理」移除不再使用的设备。</span>
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <Dialog open={showSuccessModal} onOpenChange={setShowSuccessModal}>
+        <DialogContent
+          title="注册成功！"
+          description="您的账号已创建完成，现在可以使用新账号登录 BetterWriter。"
+        >
+          <div className="mt-4 flex items-center gap-3 rounded-sm bg-accent-soft px-3 py-3">
+            <CheckCircle2 className="h-6 w-6 shrink-0 text-success" aria-hidden="true" />
+            <span className="text-[13px] leading-[1.6] text-ink">账号已就绪，返回登录即可开始写作。</span>
+          </div>
+          <div className="mt-5 flex justify-end">
+            <Button
+              type="button"
+              variant="primary"
+              size="md"
+              onClick={() => setShowSuccessModal(false)}
+            >
+              立即登录
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

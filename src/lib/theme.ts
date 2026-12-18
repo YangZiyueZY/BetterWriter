@@ -1,5 +1,8 @@
 import type { Settings } from '../types';
 
+// 纸墨主题模型 / 迁移 / 应用（保持 theme.ts 作为主题能力的统一入口）
+export * from './themeSettings';
+
 export function getEyeCareModalBackgroundColor(settings: Settings): string | undefined {
   if (settings.darkMode) return undefined;
   if (settings.backgroundImage) return undefined;
@@ -41,4 +44,3 @@ export function sanitizeFontFamilyCss(raw: string | undefined | null): string | 
   if (value.length > 256) return undefined;
   return value.replace(/[\r\n\t;]/g, ' ').replace(/[{}]/g, '').trim();
 }
-

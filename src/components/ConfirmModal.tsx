@@ -1,9 +1,38 @@
-import React from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { useLayoutEffect, useRef } from 'react';
 import { AlertTriangle } from 'lucide-react';
-import { useStore } from '../store/useStore';
-import { cn } from '../lib/utils';
-import { getEyeCareModalBackgroundColor } from '../lib/theme';
+import { ConfirmDialog } from './ui';
+
+/** 受控弹窗关闭后把焦点归还给打开前的元素（Radix 仅在存在 DialogTrigger 时自动归还）。 */
+function useReturnFocus(open: boolean) {
+  const triggerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const mountedRef = useRef(false);
+  useLayoutEffect(() => {
+    if (open && !wasOpenRef.current) {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body) triggerRef.current = active;
+    }
+    wasOpenRef.current = open;
+    if (!open && triggerRef.current) {
+      const el = triggerRef.current;
+      triggerRef.current = null;
+      setTimeout(() => {
+        if (el.isConnected) el.focus();
+      }, 0);
+    }
+  }, [open]);
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const el = triggerRef.current;
+      if (!el || !el.isConnected) return;
+      setTimeout(() => {
+        if (!mountedRef.current && el.isConnected) el.focus();
+      }, 0);
+    };
+  }, []);
+}
 
 interface ConfirmModalProps {
   isOpen: boolean;
@@ -16,81 +45,38 @@ interface ConfirmModalProps {
   type?: 'danger' | 'info' | 'warning';
 }
 
-export const ConfirmModal: React.FC<ConfirmModalProps> = ({ 
-  isOpen, 
-  onClose, 
-  onConfirm, 
-  title, 
-  message, 
-  confirmText = '确定', 
+/**
+ * 统一确认弹窗（保留旧 props 与调用方兼容）。
+ * 使用 ui ConfirmDialog：role=alertdialog、焦点陷阱、初始焦点取消、ESC 关闭、关闭后焦点归还；
+ * 确认后先执行 onConfirm 再关闭（与旧实现一致），异常/失败不会静默关闭。
+ */
+export const ConfirmModal: React.FC<ConfirmModalProps> = ({
+  isOpen,
+  onClose,
+  onConfirm,
+  title,
+  message,
+  confirmText = '确定',
   cancelText = '取消',
-  type = 'warning'
+  type = 'warning',
 }) => {
-  const { settings } = useStore();
-  
-  const modalBgColor = getEyeCareModalBackgroundColor(settings);
-
   const isDanger = type === 'danger';
-
+  useReturnFocus(isOpen);
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-          <motion.div 
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="absolute inset-0 bg-black/40 backdrop-blur-sm"
-          />
-          <motion.div 
-            initial={{ opacity: 0, scale: 0.95, y: 20 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95, y: 20 }}
-            transition={{ type: "spring", duration: 0.5, bounce: 0.3 }}
-            className={cn(
-                "rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden ring-1 ring-slate-900/5 dark:ring-slate-100/10 backdrop-blur-xl z-10 relative",
-                !modalBgColor && "bg-white/90 dark:bg-slate-900/90"
-            )}
-            style={{ backgroundColor: modalBgColor }}
-          >
-            <div className="p-6 text-center">
-              <div className={cn(
-                  "mx-auto flex h-12 w-12 items-center justify-center rounded-full mb-4 backdrop-blur-sm",
-                  isDanger ? "bg-red-100/80 dark:bg-red-900/50" : "bg-blue-100/80 dark:bg-blue-900/50"
-              )}>
-                <AlertTriangle className={cn("h-6 w-6", isDanger ? "text-red-600 dark:text-red-400" : "text-blue-600 dark:text-blue-400")} />
-              </div>
-              <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 mb-2">{title}</h3>
-              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                {message}
-              </p>
-            </div>
-            <div className="flex border-t border-slate-200/50 dark:border-slate-700/50 bg-slate-50/50 dark:bg-slate-950/50 backdrop-blur-sm">
-              <button
-                onClick={onClose}
-                className="flex-1 px-4 py-3 text-sm font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100/50 dark:hover:bg-slate-800/50 transition-colors border-r border-slate-200/50 dark:border-slate-700/50"
-              >
-                {cancelText}
-              </button>
-              <button
-                onClick={() => {
-                  onConfirm();
-                  onClose();
-                }}
-                className={cn(
-                    "flex-1 px-4 py-3 text-sm font-bold transition-colors",
-                    isDanger 
-                        ? "text-red-600 dark:text-red-400 hover:bg-red-50/50 dark:hover:bg-red-900/30" 
-                        : "text-blue-600 dark:text-blue-400 hover:bg-blue-50/50 dark:hover:bg-blue-900/30"
-                )}
-              >
-                {confirmText}
-              </button>
-            </div>
-          </motion.div>
-        </div>
-      )}
-    </AnimatePresence>
+    <ConfirmDialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title={title}
+      description={message}
+      confirmLabel={confirmText}
+      cancelLabel={cancelText}
+      tone={isDanger ? 'danger' : 'default'}
+      icon={<AlertTriangle className='h-4 w-4' aria-hidden='true' />}
+      onConfirm={() => {
+        onConfirm();
+      }}
+    />
   );
 };

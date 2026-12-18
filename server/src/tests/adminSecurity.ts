@@ -19,17 +19,38 @@ const run = async () => {
   };
 
   let called = false;
-  requireAdmin({ user: { username: 'u' } }, res, () => {
+  requireAdmin({ user: { username: 'u', role: 'user' } }, res, () => {
     called = true;
   });
   assert.strictEqual(called, false);
   assert.strictEqual(status, 403);
   assert.strictEqual(body?.code, 'FORBIDDEN');
 
+  // 仅凭 username='admin' 不再拥有管理员权限
+  status = null;
+  body = null;
+  called = false;
+  requireAdmin({ user: { username: 'admin', role: 'user' } }, res, () => {
+    called = true;
+  });
+  assert.strictEqual(called, false);
+  assert.strictEqual(status, 403);
+  assert.strictEqual(body?.code, 'FORBIDDEN');
+
+  // 缺少 role 也不放行
   status = null;
   body = null;
   called = false;
   requireAdmin({ user: { username: 'admin' } }, res, () => {
+    called = true;
+  });
+  assert.strictEqual(called, false);
+  assert.strictEqual(status, 403);
+
+  status = null;
+  body = null;
+  called = false;
+  requireAdmin({ user: { username: 'u', role: 'admin' } }, res, () => {
     called = true;
   });
   assert.strictEqual(called, true);

@@ -11,16 +11,54 @@ import sequelize from '../db';
 import User from '../models/User';
 import File from '../models/File';
 import StorageConfig from '../models/StorageConfig';
+import DeviceSession from '../models/DeviceSession';
+import SecurityAlert from '../models/SecurityAlert';
+import DeviceAudit from '../models/DeviceAudit';
 import AdminAudit from '../models/AdminAudit';
 import { authenticateToken } from '../middleware/authenticateToken';
 import { requireAdmin } from '../middleware/requireAdmin';
 import { deleteUserFromCloud } from '../services/cloudSync';
 import { getLogsDir } from '../services/logger';
+import { removeUserMirror } from '../services/localMirror';
+import { getUploadsDir } from '../lib/paths';
 
 const router = express.Router();
 const execAsync = promisify(exec);
 let lastCpuSample = process.cpuUsage();
 let lastCpuSampleAt = Date.now();
+
+const MAX_ADMIN_BATCH_IDS = Math.max(1, Number(process.env.ADMIN_BATCH_MAX_IDS || 100) || 100);
+
+const normalizeIds = (raw: any): number[] | null => {
+  if (!Array.isArray(raw)) return null;
+  const out: number[] = [];
+  const seen = new Set<number>();
+  for (const v of raw) {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n <= 0 || seen.has(n)) continue;
+    seen.add(n);
+    out.push(n);
+  }
+  return out;
+};
+
+const cleanupDeletedUser = async (userId: number, configSnapshot: any) => {
+  const result = { localOk: true, cloudOk: true };
+  try {
+    await Promise.all([deleteLocalUserUploads(userId), removeUserMirror(userId)]);
+  } catch (e: any) {
+    result.localOk = false;
+    console.error(`User ${userId} local cleanup failed:`, e?.message || e);
+  }
+  // 使用删除用户前捕获的存储配置清理云端数据；失败仅记录，不回滚已完成的删除。
+  try {
+    await deleteUserFromCloud(userId, configSnapshot);
+  } catch (e: any) {
+    result.cloudOk = false;
+    console.error(`User ${userId} cloud cleanup failed:`, e?.message || e);
+  }
+  return result;
+};
 
 router.use(authenticateToken);
 router.use(requireAdmin);
@@ -65,6 +103,7 @@ router.get('/users', async (req: any, res) => {
       users: rows.map((u: any) => ({
         id: u.id,
         username: u.username,
+        role: u.role === 'admin' ? 'admin' : 'user',
         status: u.status,
         createdAt: u.createdAt ?? null,
         lastLoginAt: u.lastLoginAt ?? null,
@@ -87,8 +126,19 @@ router.patch('/users/:id/status', async (req: any, res) => {
     const user = await User.findByPk(id);
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    user.status = status as any;
-    await user.save();
+    const now = Date.now();
+    await sequelize.transaction(async (t) => {
+      user.status = status as any;
+      if (status === 'disabled') {
+        // 禁用时立即使旧 token 与所有设备会话失效
+        user.tokenVersion = (user.tokenVersion ?? 0) + 1;
+        await DeviceSession.update(
+          { revokedAt: now, updatedAt: now },
+          { where: { userId: user.id, revokedAt: null }, transaction: t }
+        );
+      }
+      await user.save({ transaction: t });
+    });
     await writeAudit(req.user.id, 'user.status.update', user.id, { status });
 
     res.json({ ok: true });
@@ -100,15 +150,31 @@ router.patch('/users/:id/status', async (req: any, res) => {
 
 router.post('/users/bulk-status', async (req: any, res) => {
   try {
-    const ids: number[] = Array.isArray(req.body?.ids) ? req.body.ids.map((v: any) => Number(v)).filter((n: any) => Number.isFinite(n)) : [];
+    const ids = normalizeIds(req.body?.ids);
     const status = String(req.body?.status || '').trim();
-    if (ids.length === 0) return res.status(400).json({ error: 'Empty ids' });
+    if (!ids || ids.length === 0) return res.status(400).json({ error: 'Empty ids' });
+    if (ids.length > MAX_ADMIN_BATCH_IDS) return res.status(400).json({ error: `Too many ids (max ${MAX_ADMIN_BATCH_IDS})`, code: 'TOO_MANY_IDS' });
     if (status !== 'active' && status !== 'disabled') return res.status(400).json({ error: 'Invalid status' });
 
     const filtered = ids.filter((id) => id !== req.user.id);
-    await User.update({ status }, { where: { id: filtered } });
-    await writeAudit(req.user.id, 'user.status.bulk', null, { ids: filtered, status });
-    res.json({ ok: true, updated: filtered.length });
+    const targets = filtered.length > 0 ? await User.findAll({ where: { id: filtered } }) : [];
+    const now = Date.now();
+    await sequelize.transaction(async (t) => {
+      for (const user of targets) {
+        user.status = status as any;
+        if (status === 'disabled') {
+          user.tokenVersion = (user.tokenVersion ?? 0) + 1;
+          await DeviceSession.update(
+            { revokedAt: now, updatedAt: now },
+            { where: { userId: user.id, revokedAt: null }, transaction: t }
+          );
+        }
+        await user.save({ transaction: t });
+      }
+    });
+    const updatedIds = targets.map((u: any) => u.id);
+    await writeAudit(req.user.id, 'user.status.bulk', null, { ids: updatedIds, status });
+    res.json({ ok: true, updated: updatedIds.length });
   } catch (err) {
     console.error('admin bulk status error:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -141,7 +207,7 @@ router.post('/users/:id/reset-password', async (req: any, res) => {
 });
 
 const deleteLocalUserUploads = async (userId: number) => {
-  const uploadsDir = path.join(__dirname, '..', '..', 'uploads');
+  const uploadsDir = getUploadsDir();
   const imagesDir = path.join(uploadsDir, 'images', String(userId));
   const avatarsDir = path.join(uploadsDir, 'avatars');
 
@@ -161,21 +227,25 @@ router.delete('/users/:id', async (req: any, res) => {
   try {
     const user = await User.findByPk(id);
     if (!user) return res.status(404).json({ error: 'User not found' });
-    if (user.username === 'admin') return res.status(400).json({ error: 'Cannot delete admin user' });
+    if (user.role === 'admin') return res.status(400).json({ error: 'Cannot delete admin user' });
 
     const files = await File.findAll({ where: { userId: user.id } });
+    // 删除前先捕获存储配置，删除后再用该快照清理云端（否则 StorageConfig 已被删导致云端数据遗留）
+    const configRow = await StorageConfig.findOne({ where: { userId: user.id } });
+    const configSnapshot = configRow ? configRow.get({ plain: true }) : null;
 
     await sequelize.transaction(async (t) => {
       await File.destroy({ where: { userId: user.id }, transaction: t });
+      await DeviceSession.destroy({ where: { userId: user.id }, transaction: t });
+      await SecurityAlert.destroy({ where: { userId: user.id }, transaction: t });
+      await DeviceAudit.destroy({ where: { userId: user.id }, transaction: t });
       await StorageConfig.destroy({ where: { userId: user.id }, transaction: t });
       await User.destroy({ where: { id: user.id }, transaction: t });
     });
 
-    await deleteLocalUserUploads(user.id);
-    await deleteUserFromCloud(user.id).catch(() => undefined);
-
-    await writeAudit(req.user.id, 'user.delete', user.id, { username: user.username, files: files.length });
-    res.json({ ok: true });
+    const cleanup = await cleanupDeletedUser(user.id, configSnapshot);
+    await writeAudit(req.user.id, 'user.delete', user.id, { username: user.username, files: files.length, cleanup });
+    res.json({ ok: true, cleanup });
   } catch (err) {
     console.error('admin delete user error:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -184,27 +254,44 @@ router.delete('/users/:id', async (req: any, res) => {
 
 router.post('/users/bulk-delete', async (req: any, res) => {
   try {
-    const ids: number[] = Array.isArray(req.body?.ids) ? req.body.ids.map((v: any) => Number(v)).filter((n: any) => Number.isFinite(n)) : [];
-    if (ids.length === 0) return res.status(400).json({ error: 'Empty ids' });
+    const ids = normalizeIds(req.body?.ids);
+    if (!ids || ids.length === 0) return res.status(400).json({ error: 'Empty ids' });
+    if (ids.length > MAX_ADMIN_BATCH_IDS) return res.status(400).json({ error: `Too many ids (max ${MAX_ADMIN_BATCH_IDS})`, code: 'TOO_MANY_IDS' });
 
     const toDelete = ids.filter((id) => id !== req.user.id);
-    const users = await User.findAll({ where: { id: toDelete } });
-    const safeUsers = users.filter((u: any) => u.username !== 'admin');
+    const users = toDelete.length > 0 ? await User.findAll({ where: { id: toDelete } }) : [];
+    const safeUsers = users.filter((u: any) => u.role !== 'admin');
     const safeIds = safeUsers.map((u: any) => u.id);
 
+    if (safeIds.length === 0) {
+      await writeAudit(req.user.id, 'user.delete.bulk', null, { ids: [] });
+      return res.json({ ok: true, deleted: 0, files: 0 });
+    }
+
     const fileCounts = await File.count({ where: { userId: safeIds } }).catch(() => 0);
+    const configRows = await StorageConfig.findAll({ where: { userId: safeIds } });
+    const configSnapshots = new Map<number, any>();
+    for (const cfg of configRows as any[]) {
+      configSnapshots.set(Number(cfg.getDataValue('userId')), cfg.get({ plain: true }));
+    }
 
     await sequelize.transaction(async (t) => {
       await File.destroy({ where: { userId: safeIds }, transaction: t });
+      await DeviceSession.destroy({ where: { userId: safeIds }, transaction: t });
+      await SecurityAlert.destroy({ where: { userId: safeIds }, transaction: t });
+      await DeviceAudit.destroy({ where: { userId: safeIds }, transaction: t });
       await StorageConfig.destroy({ where: { userId: safeIds }, transaction: t });
       await User.destroy({ where: { id: safeIds }, transaction: t });
     });
 
-    await Promise.all(safeIds.map((uid) => deleteLocalUserUploads(uid)));
-    await Promise.all(safeIds.map((uid) => deleteUserFromCloud(uid).catch(() => undefined)));
+    const cleanups = await Promise.all(
+      safeIds.map(async (uid) => ({ uid, result: await cleanupDeletedUser(uid, configSnapshots.get(uid) ?? null) }))
+    );
+    const cloudFailures = cleanups.filter((c) => !c.result.cloudOk).map((c) => c.uid);
+    const localFailures = cleanups.filter((c) => !c.result.localOk).map((c) => c.uid);
 
-    await writeAudit(req.user.id, 'user.delete.bulk', null, { ids: safeIds });
-    res.json({ ok: true, deleted: safeIds.length, files: fileCounts });
+    await writeAudit(req.user.id, 'user.delete.bulk', null, { ids: safeIds, cloudFailures, localFailures });
+    res.json({ ok: true, deleted: safeIds.length, files: fileCounts, cloudFailures });
   } catch (err) {
     console.error('admin bulk delete error:', err);
     res.status(500).json({ error: 'Internal server error' });

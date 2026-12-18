@@ -1,13 +1,40 @@
 import { S3Client, PutObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
-import { createClient } from 'webdav';
+import { createClient, getPatcher } from 'webdav';
 import StorageConfig from '../models/StorageConfig';
 import { decryptString } from '../lib/crypto';
-import { assertSafeRemoteUrl } from '../lib/ssrf';
+import { assertSafeRemoteUrl, createSafeAgents, createSafeRedirectFetch } from '../lib/ssrf';
+import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { resolveRelativePath, toNotesRemoteKey } from './syncPaths';
 import { sha256, writeSyncLog } from './syncLog';
 
-const allowPrivateStorageEndpoints =
+const allowPrivateStorageEndpoints = () =>
   process.env.ALLOW_PRIVATE_STORAGE_ENDPOINTS === 'true' || process.env.NODE_ENV !== 'production';
+
+const cfgVal = (cfg: any, key: string) => (typeof cfg?.getDataValue === 'function' ? cfg.getDataValue(key) : cfg?.[key]);
+
+const getSafeRequestHandler = () => {
+  const agents = createSafeAgents(allowPrivateStorageEndpoints());
+  return new NodeHttpHandler({ httpAgent: agents.httpAgent, httpsAgent: agents.httpsAgent });
+};
+
+let safeWebdavFetchPromise: Promise<void> | null = null;
+
+// WebDAV 使用的 node-fetch 默认跟随重定向；这里通过 webdav 的 patcher 替换 fetch，
+// 强制 manual redirect 并对每一跳做 SSRF 校验与 safe agents（S3 的 NodeHttpHandler 本身不跟随重定向）。
+export const ensureSafeWebdavFetch = (): Promise<void> => {
+  if (!safeWebdavFetchPromise) {
+    safeWebdavFetchPromise = (async () => {
+      const mod: any = await import('node-fetch');
+      const baseFetch = typeof mod?.default === 'function' ? mod.default : mod;
+      const safeFetch = createSafeRedirectFetch(baseFetch, { allowPrivate: allowPrivateStorageEndpoints });
+      getPatcher().patch('fetch', (u: unknown, init?: unknown) => safeFetch(String(u), init as any));
+    })().catch((e) => {
+      safeWebdavFetchPromise = null;
+      throw e;
+    });
+  }
+  return safeWebdavFetchPromise;
+};
 
 const getS3Client = (cfg: any) => {
   return new S3Client({
@@ -18,7 +45,19 @@ const getS3Client = (cfg: any) => {
       secretAccessKey: decryptString(cfg.s3SecretKeyEnc),
     },
     forcePathStyle: true,
+    requestHandler: getSafeRequestHandler(),
   });
+};
+
+const getWebdavClient = async (url: string, username: string, passwordEnc: string) => {
+  await ensureSafeWebdavFetch();
+  const agents = createSafeAgents(allowPrivateStorageEndpoints());
+  return createClient(url, {
+    username,
+    password: decryptString(passwordEnc),
+    httpAgent: agents.httpAgent,
+    httpsAgent: agents.httpsAgent,
+  } as any);
 };
 
 export const syncUpsertToCloud = async (userId: number, file: any): Promise<void> => {
@@ -43,7 +82,7 @@ export const syncUpsertToCloud = async (userId: number, file: any): Promise<void
     if (!s3Bucket || !s3AccessKeyEnc || !s3SecretKeyEnc) return;
 
     const safeEndpoint = s3Endpoint
-      ? (await assertSafeRemoteUrl(s3Endpoint, { allowPrivate: allowPrivateStorageEndpoints })).toString()
+      ? (await assertSafeRemoteUrl(s3Endpoint, { allowPrivate: allowPrivateStorageEndpoints() })).toString()
       : undefined;
     const client = getS3Client({ s3Endpoint: safeEndpoint, s3Bucket, s3Region, s3AccessKeyEnc, s3SecretKeyEnc });
     try {
@@ -81,11 +120,8 @@ export const syncUpsertToCloud = async (userId: number, file: any): Promise<void
     const webdavPasswordEnc = cfg.getDataValue('webdavPasswordEnc');
     if (!webdavUrl || !webdavUsername || !webdavPasswordEnc) return;
 
-    const safeUrl = (await assertSafeRemoteUrl(webdavUrl, { allowPrivate: allowPrivateStorageEndpoints })).toString();
-    const client = createClient(safeUrl, {
-      username: webdavUsername,
-      password: decryptString(webdavPasswordEnc),
-    });
+    const safeUrl = (await assertSafeRemoteUrl(webdavUrl, { allowPrivate: allowPrivateStorageEndpoints() })).toString();
+    const client = await getWebdavClient(safeUrl, webdavUsername, webdavPasswordEnc);
     const userDir = `/${userId}/notes`;
     const remotePath = `/${key}`;
     const remoteDir = remotePath.split('/').slice(0, -1).join('/') || userDir;
@@ -131,7 +167,7 @@ export const syncDeleteFromCloud = async (userId: number, fileId: string): Promi
     if (!s3Bucket || !s3AccessKeyEnc || !s3SecretKeyEnc) return;
 
     const safeEndpoint = s3Endpoint
-      ? (await assertSafeRemoteUrl(s3Endpoint, { allowPrivate: allowPrivateStorageEndpoints })).toString()
+      ? (await assertSafeRemoteUrl(s3Endpoint, { allowPrivate: allowPrivateStorageEndpoints() })).toString()
       : undefined;
     const client = getS3Client({ s3Endpoint: safeEndpoint, s3Bucket, s3Region, s3AccessKeyEnc, s3SecretKeyEnc });
     await Promise.all(
@@ -153,11 +189,8 @@ export const syncDeleteFromCloud = async (userId: number, fileId: string): Promi
     const webdavPasswordEnc = cfg.getDataValue('webdavPasswordEnc');
     if (!webdavUrl || !webdavUsername || !webdavPasswordEnc) return;
 
-    const safeUrl = (await assertSafeRemoteUrl(webdavUrl, { allowPrivate: allowPrivateStorageEndpoints })).toString();
-    const client = createClient(safeUrl, {
-      username: webdavUsername,
-      password: decryptString(webdavPasswordEnc),
-    });
+    const safeUrl = (await assertSafeRemoteUrl(webdavUrl, { allowPrivate: allowPrivateStorageEndpoints() })).toString();
+    const client = await getWebdavClient(safeUrl, webdavUsername, webdavPasswordEnc);
     const userDir = `/${userId}`;
     await Promise.all(
       ['md', 'txt'].map((ext) =>
@@ -183,7 +216,7 @@ export const syncDeleteRelativeFromCloud = async (userId: number, rel: string): 
     const s3SecretKeyEnc = cfg.getDataValue('s3SecretKeyEnc');
     if (!s3Bucket || !s3AccessKeyEnc || !s3SecretKeyEnc) return;
     const safeEndpoint = s3Endpoint
-      ? (await assertSafeRemoteUrl(s3Endpoint, { allowPrivate: allowPrivateStorageEndpoints })).toString()
+      ? (await assertSafeRemoteUrl(s3Endpoint, { allowPrivate: allowPrivateStorageEndpoints() })).toString()
       : undefined;
     const client = getS3Client({ s3Endpoint: safeEndpoint, s3Bucket, s3Region, s3AccessKeyEnc, s3SecretKeyEnc });
     const targets = [key, `${key}/.keep`];
@@ -208,11 +241,8 @@ export const syncDeleteRelativeFromCloud = async (userId: number, rel: string): 
     const webdavUsername = cfg.getDataValue('webdavUsername');
     const webdavPasswordEnc = cfg.getDataValue('webdavPasswordEnc');
     if (!webdavUrl || !webdavUsername || !webdavPasswordEnc) return;
-    const safeUrl = (await assertSafeRemoteUrl(webdavUrl, { allowPrivate: allowPrivateStorageEndpoints })).toString();
-    const client = createClient(safeUrl, {
-      username: webdavUsername,
-      password: decryptString(webdavPasswordEnc),
-    });
+    const safeUrl = (await assertSafeRemoteUrl(webdavUrl, { allowPrivate: allowPrivateStorageEndpoints() })).toString();
+    const client = await getWebdavClient(safeUrl, webdavUsername, webdavPasswordEnc);
     const remotePath = `/${key}`;
     await Promise.all(
       [remotePath, `${remotePath}/.keep`].map((p) =>
@@ -242,7 +272,7 @@ export const syncAvatarToCloud = async (userId: number, avatarContent: Buffer, e
     if (!s3Bucket || !s3AccessKeyEnc || !s3SecretKeyEnc) return;
 
     const safeEndpoint = s3Endpoint
-      ? (await assertSafeRemoteUrl(s3Endpoint, { allowPrivate: allowPrivateStorageEndpoints })).toString()
+      ? (await assertSafeRemoteUrl(s3Endpoint, { allowPrivate: allowPrivateStorageEndpoints() })).toString()
       : undefined;
     const client = getS3Client({ s3Endpoint: safeEndpoint, s3Bucket, s3Region, s3AccessKeyEnc, s3SecretKeyEnc });
     await client.send(
@@ -262,11 +292,8 @@ export const syncAvatarToCloud = async (userId: number, avatarContent: Buffer, e
     const webdavPasswordEnc = cfg.getDataValue('webdavPasswordEnc');
     if (!webdavUrl || !webdavUsername || !webdavPasswordEnc) return;
 
-    const safeUrl = (await assertSafeRemoteUrl(webdavUrl, { allowPrivate: allowPrivateStorageEndpoints })).toString();
-    const client = createClient(safeUrl, {
-      username: webdavUsername,
-      password: decryptString(webdavPasswordEnc),
-    });
+    const safeUrl = (await assertSafeRemoteUrl(webdavUrl, { allowPrivate: allowPrivateStorageEndpoints() })).toString();
+    const client = await getWebdavClient(safeUrl, webdavUsername, webdavPasswordEnc);
     const userDir = `/${userId}`;
     const remotePath = `${userDir}/avatar.${ext}`;
     try {
@@ -295,7 +322,7 @@ export const syncImageToCloud = async (userId: number, imageContent: Buffer, fil
     if (!s3Bucket || !s3AccessKeyEnc || !s3SecretKeyEnc) return;
 
     const safeEndpoint = s3Endpoint
-      ? (await assertSafeRemoteUrl(s3Endpoint, { allowPrivate: allowPrivateStorageEndpoints })).toString()
+      ? (await assertSafeRemoteUrl(s3Endpoint, { allowPrivate: allowPrivateStorageEndpoints() })).toString()
       : undefined;
     const client = getS3Client({ s3Endpoint: safeEndpoint, s3Bucket, s3Region, s3AccessKeyEnc, s3SecretKeyEnc });
     await client.send(
@@ -315,11 +342,8 @@ export const syncImageToCloud = async (userId: number, imageContent: Buffer, fil
     const webdavPasswordEnc = cfg.getDataValue('webdavPasswordEnc');
     if (!webdavUrl || !webdavUsername || !webdavPasswordEnc) return;
 
-    const safeUrl = (await assertSafeRemoteUrl(webdavUrl, { allowPrivate: allowPrivateStorageEndpoints })).toString();
-    const client = createClient(safeUrl, {
-      username: webdavUsername,
-      password: decryptString(webdavPasswordEnc),
-    });
+    const safeUrl = (await assertSafeRemoteUrl(webdavUrl, { allowPrivate: allowPrivateStorageEndpoints() })).toString();
+    const client = await getWebdavClient(safeUrl, webdavUsername, webdavPasswordEnc);
     const userDir = `/${userId}`;
     const imagesDir = `${userDir}/images`;
     const remotePath = `${imagesDir}/${filename}`;
@@ -336,22 +360,24 @@ export const syncImageToCloud = async (userId: number, imageContent: Buffer, fil
   }
 };
 
-export const deleteUserFromCloud = async (userId: number): Promise<void> => {
-  const cfg = await StorageConfig.findOne({ where: { userId } });
+export const deleteUserFromCloud = async (userId: number, configOverride?: any): Promise<void> => {
+  // configOverride: undefined = 从 DB 读取；null = 无配置；对象（含 plain snapshot）= 使用调用方在删除用户前捕获的配置，
+  // 避免 StorageConfig 先被删掉导致云端数据无法清理。
+  const cfg = configOverride === undefined ? await StorageConfig.findOne({ where: { userId } }) : configOverride;
   if (!cfg) return;
-  const storageType = cfg.getDataValue('storageType');
+  const storageType = cfgVal(cfg, 'storageType');
   if (storageType === 'local') return;
 
   if (storageType === 's3') {
-    const s3Endpoint = cfg.getDataValue('s3Endpoint');
-    const s3Bucket = cfg.getDataValue('s3Bucket');
-    const s3Region = cfg.getDataValue('s3Region');
-    const s3AccessKeyEnc = cfg.getDataValue('s3AccessKeyEnc');
-    const s3SecretKeyEnc = cfg.getDataValue('s3SecretKeyEnc');
+    const s3Endpoint = cfgVal(cfg, 's3Endpoint');
+    const s3Bucket = cfgVal(cfg, 's3Bucket');
+    const s3Region = cfgVal(cfg, 's3Region');
+    const s3AccessKeyEnc = cfgVal(cfg, 's3AccessKeyEnc');
+    const s3SecretKeyEnc = cfgVal(cfg, 's3SecretKeyEnc');
     if (!s3Bucket || !s3AccessKeyEnc || !s3SecretKeyEnc) return;
 
     const safeEndpoint = s3Endpoint
-      ? (await assertSafeRemoteUrl(s3Endpoint, { allowPrivate: allowPrivateStorageEndpoints })).toString()
+      ? (await assertSafeRemoteUrl(s3Endpoint, { allowPrivate: allowPrivateStorageEndpoints() })).toString()
       : undefined;
     const client = getS3Client({ s3Endpoint: safeEndpoint, s3Bucket, s3Region, s3AccessKeyEnc, s3SecretKeyEnc });
     const prefix = `${userId}/`;
@@ -393,16 +419,13 @@ export const deleteUserFromCloud = async (userId: number): Promise<void> => {
   }
 
   if (storageType === 'webdav') {
-    const webdavUrl = cfg.getDataValue('webdavUrl');
-    const webdavUsername = cfg.getDataValue('webdavUsername');
-    const webdavPasswordEnc = cfg.getDataValue('webdavPasswordEnc');
+    const webdavUrl = cfgVal(cfg, 'webdavUrl');
+    const webdavUsername = cfgVal(cfg, 'webdavUsername');
+    const webdavPasswordEnc = cfgVal(cfg, 'webdavPasswordEnc');
     if (!webdavUrl || !webdavUsername || !webdavPasswordEnc) return;
 
-    const safeUrl = (await assertSafeRemoteUrl(webdavUrl, { allowPrivate: allowPrivateStorageEndpoints })).toString();
-    const client: any = createClient(safeUrl, {
-      username: webdavUsername,
-      password: decryptString(webdavPasswordEnc),
-    });
+    const safeUrl = (await assertSafeRemoteUrl(webdavUrl, { allowPrivate: allowPrivateStorageEndpoints() })).toString();
+    const client: any = await getWebdavClient(safeUrl, webdavUsername, webdavPasswordEnc);
     const userDir = `/${userId}`;
 
     try {

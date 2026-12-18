@@ -10,6 +10,10 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+.tmp-build
+.tmp-vitest
+/.tmp/
+server/data/
 *.local
 .env
 server/.env

@@ -1,9 +1,13 @@
 import React, { useEffect } from 'react';
 import { useUploadStore } from '../store/useUploadStore';
-import { Check, X, Image as ImageIcon } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { Check, Image as ImageIcon, X } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { IconButton } from './ui';
 
+/**
+ * 上传进度浮层（右下角状态列表，非模态）：使用纸墨令牌与 ui IconButton，
+ * 保留自动清理已完成任务、进度百分比、错误文案与手动移除等行为。
+ */
 export const UploadProgressModal: React.FC = () => {
   const { tasks, removeTask, clearCompleted } = useUploadStore();
 
@@ -18,65 +22,82 @@ export const UploadProgressModal: React.FC = () => {
   if (tasks.length === 0) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 w-80">
-      <AnimatePresence>
-        {tasks.map((task) => (
-          <motion.div
+    <div
+      className='fixed bottom-4 right-4 z-50 flex w-[min(20rem,calc(100vw-32px))] flex-col gap-2'
+      aria-label='上传进度'
+    >
+      {tasks.map((task) => {
+        const statusText =
+          task.status === 'uploading'
+            ? '正在上传...'
+            : task.status === 'completed'
+              ? '上传成功'
+              : task.error || '上传失败';
+        const progress = Math.min(100, Math.max(0, Math.round(task.progress)));
+        return (
+          <div
             key={task.id}
-            initial={{ opacity: 0, y: 20, scale: 0.9 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, x: 20, scale: 0.9 }}
+            role={task.status === 'error' ? 'alert' : 'status'}
+            aria-live={task.status === 'error' ? 'assertive' : 'polite'}
             className={cn(
-              "bg-white dark:bg-slate-800 rounded-xl shadow-lg border border-slate-200 dark:border-slate-700 p-3 flex items-center gap-3 overflow-hidden relative",
-              task.status === 'error' && "border-red-200 dark:border-red-900/50 bg-red-50/50 dark:bg-red-900/10"
+              'relative flex items-center gap-3 overflow-hidden rounded-md border bg-surface p-3 shadow-2',
+              task.status === 'error' ? 'border-accent' : 'border-line',
             )}
           >
-            {/* Progress Bar Background */}
             {task.status === 'uploading' && (
-              <div 
-                className="absolute bottom-0 left-0 h-1 bg-blue-500 transition-all duration-300 ease-out"
-                style={{ width: `${task.progress}%` }}
+              <div
+                role='progressbar'
+                aria-label={`${task.fileName} 上传进度`}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progress}
+                className='absolute bottom-0 left-0 h-1 bg-accent transition-all duration-300 ease-paper'
+                style={{ width: `${progress}%` }}
               />
             )}
 
-            <div className={cn(
-              "h-10 w-10 rounded-lg flex items-center justify-center shrink-0",
-              task.status === 'completed' ? "bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400" :
-              task.status === 'error' ? "bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400" :
-              "bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400"
-            )}>
-              {task.status === 'completed' ? <Check size={20} /> :
-               task.status === 'error' ? <X size={20} /> :
-               <ImageIcon size={20} />}
-            </div>
+            <span
+              aria-hidden='true'
+              className={cn(
+                'grid h-10 w-10 shrink-0 place-items-center rounded-sm',
+                task.status === 'completed'
+                  ? 'bg-surface-2 text-success'
+                  : task.status === 'error'
+                    ? 'bg-accent-soft text-danger'
+                    : 'bg-accent-soft text-accent',
+              )}
+            >
+              {task.status === 'completed' ? (
+                <Check className='h-5 w-5' />
+              ) : task.status === 'error' ? (
+                <X className='h-5 w-5' />
+              ) : (
+                <ImageIcon className='h-5 w-5' />
+              )}
+            </span>
 
-            <div className="flex-1 min-w-0">
-              <div className="flex justify-between items-center mb-0.5">
-                <p className="text-sm font-medium text-slate-700 dark:text-slate-200 truncate pr-2">
-                  {task.fileName}
-                </p>
+            <div className='min-w-0 flex-1'>
+              <div className='mb-0.5 flex items-center justify-between gap-2'>
+                <p className='truncate text-sm font-medium text-ink'>{task.fileName}</p>
                 {task.status === 'uploading' && (
-                  <span className="text-xs text-slate-400 font-mono">{Math.round(task.progress)}%</span>
+                  <span className='shrink-0 font-mono text-xs text-ink-3'>{progress}%</span>
                 )}
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                {task.status === 'uploading' ? '正在上传...' :
-                 task.status === 'completed' ? '上传成功' :
-                 task.error || '上传失败'}
-              </p>
+              <p className='truncate text-xs text-ink-2'>{statusText}</p>
             </div>
 
             {task.status !== 'uploading' && (
-              <button 
+              <IconButton
+                size='xs'
+                aria-label={`移除 ${task.fileName} 上传任务`}
                 onClick={() => removeTask(task.id)}
-                className="p-1 hover:bg-slate-100 dark:hover:bg-slate-700 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors"
               >
-                <X size={14} />
-              </button>
+                <X aria-hidden='true' />
+              </IconButton>
             )}
-          </motion.div>
-        ))}
-      </AnimatePresence>
+          </div>
+        );
+      })}
     </div>
   );
 };

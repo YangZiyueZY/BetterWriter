@@ -1,0 +1,237 @@
+/* ==========================================================================
+   Paper & Ink — 纸墨设计令牌（唯一颜色来源）
+   规范：docs/design/ui-design-spec.md 第 2 节
+   - :root 默认「月白 moon」；8 套 [data-theme] 完整令牌；
+   - [data-theme="night"] / .dark / [data-mode="dark"] 最后声明，深色兼容旧 .dark 类；
+   - 业务组件只引用语义变量或 Tailwind 映射类，不直接写色值。
+   ========================================================================== */
+
+:root {
+  /* 字体令牌（系统优先，无网络字体） */
+  --font-ui: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Source Han Sans SC", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", "Times New Roman", serif;
+  --font-kai: "Kaiti SC", "STKaiti", "KaiTi", "AR PL UKai CN", "Noto Serif CJK SC", serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+  /* 正文字体（默认宋体；由 [data-body-font] 切换） */
+  --font-body: var(--font-serif);
+  /* 兼容旧字段 --font-sans */
+  --font-sans: var(--font-ui);
+
+  /* 间距：8px 网格，4px 仅用于发丝级微调 */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --sp-7: 48px;
+  --sp-8: 64px;
+
+  /* 圆角 */
+  --r-xs: 2px;
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 8px;
+  --r-full: 999px;
+
+  /* 动效 */
+  --dur-fast: 140ms;
+  --dur-base: 220ms;
+  --dur-slow: 320ms;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
+  --ease-spring: cubic-bezier(.34, 1.3, .64, 1);
+
+  /* 焦点与遮罩 */
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --focus-ring-soft: 0 0 0 3px var(--paper-accent-soft);
+  --paper-overlay: rgba(28, 27, 25, .38);
+
+  /* 阴影（浅色默认；夜读覆盖） */
+  --shadow-1: 0 1px 2px rgba(28, 27, 25, .06);
+  --shadow-2: 0 12px 32px rgba(28, 27, 25, .12), 0 2px 6px rgba(28, 27, 25, .06);
+}
+
+/* 正文字体切换（设置 → 外观 → 正文字体） */
+[data-body-font="serif"] { --font-body: var(--font-serif); }
+[data-body-font="ui"] { --font-body: var(--font-ui); }
+[data-body-font="kai"] { --font-body: var(--font-kai); }
+
+/* ---------------------------- 月白 moon（默认，浅色） ---------------------------- */
+:root,
+[data-theme="moon"] {
+  --paper-bg: #FAF8F3;
+  --paper-surface: #FFFFFF;
+  --paper-surface-2: #F4F1EA;
+  --paper-track: #F4F1EA;
+  --paper-ink: #1C1B19;
+  --paper-ink-2: #57534B;
+  --paper-ink-3: #6B655B;
+  --paper-line: #E7E1D6;
+  --paper-line-control: #8C8577;
+  --paper-accent: #B4432F;
+  --paper-accent-hover: #9C3725;
+  --paper-accent-ink: #FFFFFF;
+  --paper-accent-soft: rgba(180, 67, 47, .10);
+  --paper-selection: rgba(180, 67, 47, .18);
+  --paper-success: #3F6B4F;
+  --paper-warning: #8A6116;
+  --paper-danger: #B4432F;
+}
+
+/* ---------------------------- 绿豆沙 mung ---------------------------- */
+[data-theme="mung"] {
+  --paper-bg: #ECF2E5;
+  --paper-surface: #F8FBF4;
+  --paper-surface-2: #E3ECDA;
+  --paper-track: #E3ECDA;
+  --paper-ink: #1D241B;
+  --paper-ink-2: #4F5B4A;
+  --paper-ink-3: #5E6A58;
+  --paper-line: #D3DEC9;
+  --paper-line-control: #7E8D73;
+  --paper-accent: #A8432E;
+  --paper-accent-hover: #903624;
+  --paper-accent-ink: #FFFFFF;
+  --paper-accent-soft: rgba(168, 67, 46, .10);
+  --paper-selection: rgba(168, 67, 46, .18);
+  --paper-success: #3F6B4F;
+  --paper-warning: #7D5A12;
+  --paper-danger: #A8432E;
+}
+
+/* ---------------------------- 杏仁黄 almond ---------------------------- */
+[data-theme="almond"] {
+  --paper-bg: #F7F3D8;
+  --paper-surface: #FDFBEC;
+  --paper-surface-2: #F0EAC8;
+  --paper-track: #F0EAC8;
+  --paper-ink: #22211A;
+  --paper-ink-2: #5B5846;
+  --paper-ink-3: #6A664F;
+  --paper-line: #E3DDBD;
+  --paper-line-control: #928A68;
+  --paper-accent: #A8402C;
+  --paper-accent-hover: #8F3423;
+  --paper-accent-ink: #FFFFFF;
+  --paper-accent-soft: rgba(168, 64, 44, .10);
+  --paper-selection: rgba(168, 64, 44, .18);
+  --paper-success: #466240;
+  --paper-warning: #7C5810;
+  --paper-danger: #A8402C;
+}
+
+/* ---------------------------- 秋叶褐 autumn ---------------------------- */
+[data-theme="autumn"] {
+  --paper-bg: #F5EADD;
+  --paper-surface: #FCF6EE;
+  --paper-surface-2: #EFE0CE;
+  --paper-track: #EFE0CE;
+  --paper-ink: #2A211A;
+  --paper-ink-2: #6A5747;
+  --paper-ink-3: #74604F;
+  --paper-line: #E2D1BE;
+  --paper-line-control: #927A64;
+  --paper-accent: #A33F28;
+  --paper-accent-hover: #89331F;
+  --paper-accent-ink: #FFFFFF;
+  --paper-accent-soft: rgba(163, 63, 40, .10);
+  --paper-selection: rgba(163, 63, 40, .18);
+  --paper-success: #4A6040;
+  --paper-warning: #7C5510;
+  --paper-danger: #A33F28;
+}
+
+/* ---------------------------- 海天蓝 sky ---------------------------- */
+[data-theme="sky"] {
+  --paper-bg: #E7EEF6;
+  --paper-surface: #F7FAFD;
+  --paper-surface-2: #DDE8F3;
+  --paper-track: #DDE8F3;
+  --paper-ink: #17212B;
+  --paper-ink-2: #4B5A68;
+  --paper-ink-3: #566575;
+  --paper-line: #D1DDEA;
+  --paper-line-control: #71879E;
+  --paper-accent: #A8402C;
+  --paper-accent-hover: #8F3423;
+  --paper-accent-ink: #FFFFFF;
+  --paper-accent-soft: rgba(168, 64, 44, .10);
+  --paper-selection: rgba(168, 64, 44, .18);
+  --paper-success: #3D6450;
+  --paper-warning: #7B5812;
+  --paper-danger: #A8402C;
+}
+
+/* ---------------------------- 极光灰 aurora ---------------------------- */
+[data-theme="aurora"] {
+  --paper-bg: #EDEDF0;
+  --paper-surface: #F8F8FA;
+  --paper-surface-2: #E4E4E9;
+  --paper-track: #E4E4E9;
+  --paper-ink: #1D1D21;
+  --paper-ink-2: #52525B;
+  --paper-ink-3: #5E5E67;
+  --paper-line: #DADAE0;
+  --paper-line-control: #85858F;
+  --paper-accent: #A8402C;
+  --paper-accent-hover: #8F3423;
+  --paper-accent-ink: #FFFFFF;
+  --paper-accent-soft: rgba(168, 64, 44, .10);
+  --paper-selection: rgba(168, 64, 44, .18);
+  --paper-success: #3E6350;
+  --paper-warning: #7B5812;
+  --paper-danger: #A8402C;
+}
+
+/* ---------------------------- 青草绿 grass ---------------------------- */
+[data-theme="grass"] {
+  --paper-bg: #EDF3DA;
+  --paper-surface: #F8FCEF;
+  --paper-surface-2: #E2ECC8;
+  --paper-track: #E2ECC8;
+  --paper-ink: #1F2417;
+  --paper-ink-2: #525A42;
+  --paper-ink-3: #5E664B;
+  --paper-line: #D9E2C1;
+  --paper-line-control: #808E66;
+  --paper-accent: #A8402C;
+  --paper-accent-hover: #8F3423;
+  --paper-accent-ink: #FFFFFF;
+  --paper-accent-soft: rgba(168, 64, 44, .10);
+  --paper-selection: rgba(168, 64, 44, .18);
+  --paper-success: #3F6541;
+  --paper-warning: #7A5910;
+  --paper-danger: #A8402C;
+}
+
+/* ---------------------------- 夜读 night（深色固定） ---------------------------- */
+/* 放在最后：.dark / [data-mode="dark"] 兼容旧逻辑，同时覆盖误配的浅色 data-theme */
+[data-theme="night"],
+.dark,
+[data-mode="dark"] {
+  --paper-bg: #171614;
+  --paper-surface: #1F1D1A;
+  --paper-surface-2: #292622;
+  --paper-track: #12110F;
+  --paper-ink: #EDE8DE;
+  --paper-ink-2: #BDB5A7;
+  --paper-ink-3: #A1998B;
+  --paper-line: #35322C;
+  --paper-line-control: #7C776D;
+  --paper-accent: #E08A6E;
+  --paper-accent-hover: #EC9C82;
+  --paper-accent-ink: #1A1210;
+  --paper-accent-soft: rgba(224, 138, 110, .16);
+  --paper-selection: rgba(224, 138, 110, .28);
+  --paper-success: #8FB894;
+  --paper-warning: #D9B36C;
+  --paper-danger: #E08A6E;
+
+  /* 深色不反色：阴影加深、遮罩提高 */
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .45);
+  --shadow-2: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .40);
+  --paper-overlay: rgba(0, 0, 0, .58);
+}

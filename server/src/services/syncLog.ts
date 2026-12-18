@@ -1,6 +1,7 @@
 import { mkdir, appendFile } from 'fs/promises';
 import path from 'path';
 import crypto from 'crypto';
+import { getLogsDir } from '../lib/paths';
 
 type SyncLogEntry = {
   ts: number;
@@ -10,17 +11,17 @@ type SyncLogEntry = {
   remoteKey?: string;
   ok: boolean;
   attempt?: number;
+  stage?: string;
   hash?: string;
   error?: string;
 };
 
-const logDir = path.join(process.cwd(), 'logs');
-const logFile = path.join(logDir, 'cloud-sync.jsonl');
-
 export const sha256 = (s: string) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
 
-export const writeSyncLog = async (e: SyncLogEntry) => {
-  await mkdir(logDir, { recursive: true });
-  await appendFile(logFile, `${JSON.stringify(e)}\n`, 'utf8');
-};
+export const getSyncLogFile = () => path.join(getLogsDir(), 'cloud-sync.jsonl');
 
+export const writeSyncLog = async (e: SyncLogEntry) => {
+  const dir = getLogsDir();
+  await mkdir(dir, { recursive: true });
+  await appendFile(getSyncLogFile(), `${JSON.stringify(e)}\n`, 'utf8');
+};

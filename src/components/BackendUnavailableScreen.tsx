@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Loader2, RefreshCw, ServerCrash } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { cn } from '../lib/utils';
+import { AlertTriangle, RefreshCw, ServerCrash } from 'lucide-react';
 import api from '../services/api';
 import { type BackendStatus } from '../lib/backendStatus';
+import { Button, Switch } from './ui';
 
 const formatSince = (ts: number | null): string => {
   if (!ts) return '-';
@@ -17,6 +16,7 @@ const formatSince = (ts: number | null): string => {
   return `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss}`;
 };
 
+/** 后端不可用离线页：纸墨令牌 + 基础组件，保留 5s 自动重试与手动重试逻辑。 */
 export const BackendUnavailableScreen: React.FC<{ status: BackendStatus }> = ({ status }) => {
   const [checking, setChecking] = useState(false);
   const [autoRetry, setAutoRetry] = useState(true);
@@ -27,6 +27,7 @@ export const BackendUnavailableScreen: React.FC<{ status: BackendStatus }> = ({ 
     try {
       await api.get('/health', { timeout: 2500, __bwSkipLoading: true } as any);
     } catch {
+      // 连接失败时保持当前页面，等待下一次自动/手动重试
     } finally {
       setChecking(false);
     }
@@ -41,71 +42,74 @@ export const BackendUnavailableScreen: React.FC<{ status: BackendStatus }> = ({ 
     return () => clearInterval(t);
   }, [autoRetry, checking]);
 
+  if (!status.down) {
+    return <div className="h-screen w-full bg-paper text-ink" />;
+  }
+
   return (
-    <div className="h-screen w-full flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      <AnimatePresence mode="wait">
-        {status.down && (
-          <motion.div
-            key="backend-down"
-            initial={{ opacity: 0, scale: 0.98, y: 10 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.98, y: 10 }}
-            transition={{ type: 'spring', duration: 0.5, bounce: 0.25 }}
-            className="w-full max-w-md rounded-2xl shadow-2xl border border-slate-200/60 dark:border-slate-800 bg-white/80 dark:bg-slate-900/60 backdrop-blur-xl overflow-hidden"
+    <div className="flex min-h-screen w-full items-center justify-center bg-paper p-4 font-ui text-ink">
+      <div
+        role="alert"
+        aria-live="assertive"
+        className="w-full max-w-md overflow-hidden rounded-lg border border-line bg-surface shadow-1"
+      >
+        <div className="space-y-4 p-6">
+          <div className="flex items-start gap-3">
+            <div
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-md bg-accent-soft text-accent"
+              aria-hidden="true"
+            >
+              <ServerCrash className="h-6 w-6" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h1 className="m-0 text-[21px] font-bold leading-[1.45] text-ink">无法连接到后端</h1>
+              <p className="m-0 mt-1 text-sm leading-[1.65] text-ink-2">{message}</p>
+            </div>
+          </div>
+
+          <div className="space-y-2.5 rounded-md border border-line bg-surface-2 px-4 py-3 text-sm">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[13px] text-ink-2">开始时间</span>
+              <span className="font-mono text-xs text-ink">{formatSince(status.since)}</span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor="backend-auto-retry" className="text-[13px] text-ink-2">
+                自动重试（每 5 秒）
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-ink-3">{autoRetry ? '开启' : '关闭'}</span>
+                <Switch
+                  id="backend-auto-retry"
+                  checked={autoRetry}
+                  onCheckedChange={setAutoRetry}
+                  aria-label="自动重试"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2 text-xs leading-[1.65] text-ink-3">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+            <p className="m-0">
+              请确认后端服务已启动、端口/域名配置正确（VITE_API_BASE_URL），以及网络连接正常。
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-line bg-surface-2 px-6 py-3">
+          <Button
+            type="button"
+            variant="primary"
+            size="md"
+            loading={checking}
+            onClick={() => void check()}
+            aria-label="重试连接"
           >
-            <div className="p-6 space-y-4">
-              <div className="flex items-start gap-3">
-                <div className="h-11 w-11 rounded-xl bg-red-100/80 dark:bg-red-900/30 flex items-center justify-center">
-                  <ServerCrash className="h-6 w-6 text-red-600 dark:text-red-300" />
-                </div>
-                <div className="flex-1">
-                  <div className="text-lg font-bold">无法连接到后端</div>
-                  <div className="text-sm text-slate-600 dark:text-slate-300 mt-1">{message}</div>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-slate-200/60 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40 p-4 text-sm space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">开始时间</span>
-                  <span className="font-mono">{formatSince(status.since)}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">自动重试</span>
-                  <button
-                    type="button"
-                    onClick={() => setAutoRetry((v) => !v)}
-                    className={cn(
-                      'px-2 py-1 rounded-lg text-xs font-bold border',
-                      autoRetry
-                        ? 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-900/50'
-                        : 'bg-slate-100 dark:bg-slate-900/40 text-slate-600 dark:text-slate-300 border-slate-200/60 dark:border-slate-800'
-                    )}
-                  >
-                    {autoRetry ? '开启' : '关闭'}
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-start gap-2 text-xs text-slate-500 dark:text-slate-400">
-                <AlertTriangle className="h-4 w-4 mt-[2px]" />
-                <div>请确认后端服务已启动、端口/域名配置正确（VITE_API_BASE_URL），以及网络连接正常。</div>
-              </div>
-            </div>
-
-            <div className="flex border-t border-slate-200/60 dark:border-slate-800 bg-white/60 dark:bg-slate-950/30">
-              <button
-                type="button"
-                onClick={() => void check()}
-                disabled={checking}
-                className="flex-1 px-4 py-3 text-sm font-bold text-blue-600 dark:text-blue-400 hover:bg-blue-50/50 dark:hover:bg-blue-900/30 transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
-              >
-                {checking ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
-                <span>重试连接</span>
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            {!checking && <RefreshCw className="h-4 w-4" aria-hidden="true" />}
+            <span>重试连接</span>
+          </Button>
+        </div>
+      </div>
     </div>
   );
 };
