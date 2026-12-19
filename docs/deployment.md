@@ -146,3 +146,52 @@ SQLITE_STORAGE_PATH=/var/lib/betterwriter/database.sqlite
 - `deploy.ps1`：同样校验 Node.js 版本并使用 `npm ci`；参数 `-NoStart`、`-SkipInstall`、`-SkipBuild`、`-FirewallProfile`（默认 `private`，仅放行专用网络；确需公用网络时显式传 `-FirewallProfile public` 或 `private,public`）。
 - `deploy.cmd`：将全部参数转发给 `deploy.ps1`（`%*`），例如 `deploy.cmd -NoStart`。
 - 若修改了 `package.json` 依赖但未同步 `package-lock.json`，`npm ci` 会失败；请先在联网环境执行 `npm install` 更新 lockfile 并提交。
+
+## 6. Cloudflare Workers 部署（推荐用于公网访问）
+
+仓库根目录的 `wrangler.toml` 与 `worker/` 提供 Workers 版本：同一个 Worker `betterwriter` 同时提供前端静态资源（`dist/`）、`/api/*` 接口与 `/api/uploads/*` 图片；数据使用 D1（`betterwriter-db`）与 R2（`betterwriter-uploads`）。
+
+### 6.1 架构与能力边界
+
+- **静态资源**：`npm run build` 产物 `dist/` 由 Workers Static Assets 托管，`/` 等前端路由回退 `index.html`。
+- **API**：`/api/auth`、`/api/files`、`/api/upload`、`/api/user`、`/api/storage`、`/api/admin`、`/api/health` 由 `worker/index.ts` 实现；密码使用 WebCrypto PBKDF2-SHA256，JWT 使用 WebCrypto HS256。
+- **上传**：图片与头像写入 R2，通过 `/api/uploads/*`（兼容旧 `/uploads/*`）读取；支持 jpg/jpeg/png/gif/webp/bmp，SVG/HTML 会被魔数校验拒绝。
+- **限制**：Workers 无本地文件系统与常驻进程，因此本地 mirror、S3/WebDAV 云同步、主机监控/文件日志、移动端 `mobile-key` 等自托管能力不在 Workers 版本中提供；`/api/admin/logs` 返回空日志，`/api/storage` 以本地模式运行。需要这些能力请使用 Node 后端（拓扑 A/B）。
+
+### 6.2 首次初始化
+
+```bash
+# 1) 安装依赖（wrangler 在 devDependencies）
+npm ci
+# 2) 认证（本地可用 API Token 或 wrangler login）
+export CLOUDFLARE_API_TOKEN=<Cloudflare API Token>
+export CLOUDFLARE_ACCOUNT_ID=<Account ID>
+# 3) 若尚未创建资源（只需一次）
+npx wrangler d1 create betterwriter-db
+npx wrangler r2 bucket create betterwriter-uploads
+# 将输出的 database_id 写入 wrangler.toml（或重新执行 wrangler d1 create 并替换）
+# 4) 应用 D1 schema
+npx wrangler d1 migrations apply betterwriter-db --remote
+# 5) 设置 JWT 密钥（不要提交到仓库）
+npx wrangler secret put JWT_SECRET
+# 6) 初始化管理员 admin（可选；密码哈希用脚本生成）
+HASH=$(ADMIN_PASSWORD='<你的管理员密码>' node worker/scripts/hash-password.mjs)
+npx wrangler d1 execute betterwriter-db --remote --command \
+  "INSERT INTO users (username,password,role,status,tokenVersion,createdAt,updatedAt) VALUES ('admin','$HASH','admin','active',0,<nowMs>,<nowMs>) ON CONFLICT(username) DO UPDATE SET password=excluded.password, role='admin', status='active', tokenVersion=0, updatedAt=excluded.updatedAt"
+```
+
+### 6.3 构建与部署
+
+```bash
+npm run build
+npx wrangler d1 migrations apply betterwriter-db --remote
+npx wrangler deploy
+```
+
+部署完成后访问 `https://betterwriter.<your-workers-subdomain>.workers.dev`；本项目当前部署地址为 `https://betterwriter.anxueshan2022.workers.dev`。
+
+### 6.4 GitHub 自动部署
+
+- `.github/workflows/deploy-worker.yml`：`main` 分支 push 或手动触发时，自动 `npm ci` → `npm run build` → `wrangler d1 migrations apply --remote` → `wrangler deploy`。
+- 在 GitHub 仓库 `Settings → Secrets and variables → Actions` 配置：`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`；不要写进仓库文件。
+- Cloudflare 侧如使用 Workers Builds 的 Git 集成，需要给 API Token 额外的 `Workers CI Write` 权限；本仓库默认使用 GitHub Actions（无需该权限）。

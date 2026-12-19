@@ -1,0 +1,24 @@
+name = "betterwriter"
+main = "worker/index.ts"
+compatibility_date = "2026-12-16"
+workers_dev = true
+preview_urls = true
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api", "/api/*", "/uploads", "/uploads/*"]
+
+[vars]
+ADMIN_USERNAME = "admin"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "betterwriter-db"
+database_id = "97ff727b-e4fa-4b3e-90a0-6e6efaa8348e"
+migrations_dir = "worker/migrations"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "betterwriter-uploads"

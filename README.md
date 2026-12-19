@@ -33,6 +33,14 @@ BetterWriter 是一个专注于提供舒适写作体验的现代 Markdown 编辑
 
 ## 🚀 快速开始
 
+### ☁️ 在线部署（Cloudflare Workers）
+
+仓库根目录提供 `wrangler.toml`、`worker/`（D1 + R2 API）与 `.github/workflows/deploy-worker.yml`，支持将前端静态资源、`/api/*` 接口与上传文件部署到同一个 Cloudflare Worker：
+
+- 线上地址：<https://betterwriter.anxueshan2022.workers.dev>
+- 首次部署、GitHub Actions 密钥与 D1/R2 初始化步骤见 [`docs/deployment.md`](docs/deployment.md) 的「Cloudflare Workers 部署」章节。
+- Workers 版本保留核心写作/登录/文件/图片能力；本地 mirror、S3/WebDAV 云同步、主机监控与日志等自托管能力仍请使用 Node 后端。
+
 ### 1. 环境要求
 *   Node.js `>=20.19` 或 `>=22.12`（Vite 8 要求；推荐使用 22 LTS，仓库根目录 `.nvmrc` 已固定为 `22`，可用 `nvm use` 切换）
 *   npm（随 Node.js 安装；请勿混用旧版 Node 18）
