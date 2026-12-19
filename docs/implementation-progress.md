@@ -78,3 +78,11 @@
 - 原因：主题切换对 `html *` 全量节点设置了含 `box-shadow` 的 `!important` transition；编辑器/文件/整页大范围 opacity/translate 动画；侧边栏 220ms 宽度过渡期间长文档持续 reflow；Mermaid 滚动时并发渲染；`App` 与 `Sidebar` 订阅整个 store，侧边栏开关/输入会连带重渲染。
 - 修复：主题过渡只作用于 `body/.app-shell/aside/main/[role=dialog]/.bw-ui-toast` 少量顶层表面；移除 Editor/文件内容/App 级大范围动画，Tabs 面板改为 140ms 仅 opacity；侧边栏过渡缩为 140ms；`App` 改用细粒度 selector + `useCallback` + `memo`，`Sidebar` 增加元数据缓存 selector（正文输入不再重渲染文件树）；Mermaid 改为串行渲染队列、`rootMargin` 200px 并跳过已取消任务。
 - 验证：uiAnimation 3、uiPrimitives 36、p3Modals 8、p1Editor 16、p3MainUi 9、markdownPreview 9、mermaidErrorHandling 2、p0MermaidStrict 1 共 84 项通过；`tsc -b`、`npm run lint` 0 errors、`npm run build` 成功；Chromium 冒烟：设置弹窗居中/打开过渡正常、侧边栏开关过渡运行、快速反向不残留。
+
+### Cloudflare Workers 部署（2026-12-19）
+- 新增 `worker/index.ts`（D1 + R2 版 Worker API）、`worker/migrations/0001_init.sql`、`wrangler.toml`、`worker/scripts/hash-password.mjs` 与 `.github/workflows/deploy-worker.yml`。
+- 资源：D1 `betterwriter-db`（`97ff727b-e4fa-4b3e-90a0-6e6efaa8348e`）、R2 `betterwriter-uploads`、Worker `betterwriter`（`https://betterwriter.anxueshan2022.workers.dev`）。
+- 功能：静态前端 + `/api/auth`（PBKDF2 + JWT HS256）、`/api/files`（冲突检测/防环/唯一命名/级联删除）、`/api/upload` 与头像（R2 + 魔数校验）、用户设备/安全提醒、storage 本地模式、admin users/audits/metrics/logs。`ADMIN_PASSWORD` 首次登录自动创建 admin；`JWT_SECRET`/`STORAGE_SECRET`/`ADMIN_PASSWORD` 通过 `wrangler secret` 配置，不写入仓库。
+- Git 自动部署：GitHub Actions `deploy-worker.yml` 在 `main` 推送时执行 `npm ci` → `npm run build` → `wrangler d1 migrations apply --remote` → `wrangler deploy`；仓库 Secrets 已配置 `CLOUDFLARE_API_TOKEN`/`CLOUDFLARE_ACCOUNT_ID`。首次部署因 npm 10 lockfile 兼容问题失败，已用 npm 10 重新生成 `package-lock.json`；提交 `e57ba1d` 的 Deploy 与 CI 工作流均成功。
+- 线上验证：健康检查、SPA 回退、admin 登录、文件创建/读取/409 冲突/删除、图片上传与 R2 读取（nosniff/Content-Type）、profile/devices/storage/admin 接口全部通过；测试文件与测试设备已清理。
+- 能力边界：Workers 无本地 mirror/常驻进程，S3/WebDAV 云同步、主机监控与文件日志不可用（storage test 明确返回不支持、admin logs 空、metrics 占位）；登录失败封禁仅 isolate 内存级；Workers Builds 原生 Git 集成需 `Workers CI Write` 权限，当前 API Token 无此权限，采用 GitHub Actions 自动部署。
